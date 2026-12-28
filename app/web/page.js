@@ -1,3 +1,5 @@
+import { $, address, api, clamp, count, element, explain, time } from "./common.js";
+
 /** Seconds of video on each side of a clip. The server uses the same number to get the first clip ready. */
 const MARGIN = 30;
 const SHAPES = { Funny: "funny", "Big play": "play", Story: "story" };
@@ -7,7 +9,6 @@ const SHORT_LIMIT = 180;
 const DOUBLE_PRESS_MS = 500;
 const SLOW_LOAD_MS = 4000;
 
-const $ = (id) => document.getElementById(id);
 const video = $("video");
 
 let recording = null;
@@ -23,11 +24,6 @@ let openCount = 0;
 
 // Small helpers
 
-const element = (tag, props = {}, ...children) => {
-	const node = Object.assign(document.createElement(tag), props);
-	node.append(...children);
-	return node;
-};
 const shape = (label) => {
 	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 	const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
@@ -37,31 +33,12 @@ const shape = (label) => {
 	svg.append(use);
 	return svg;
 };
-const time = (seconds) => {
-	const s = Math.max(0, Math.floor(seconds));
-	const pad = (n) => String(n).padStart(2, "0");
-	return `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
-};
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const isTyping = (target) => target.closest("input, select, dialog");
 
-async function api(path, method = "GET", data) {
-	const response = await fetch(`/api/${path}`, { method, body: data && JSON.stringify(data) }).catch(() => {
-		throw new Error("The clipper isn't running. Check that Stream Deck is open, then reload this page.");
-	});
-	const result = await response.json();
-	if (!response.ok) throw Object.assign(new Error(result.error), { code: result.code });
-	return result;
-}
-const at = (...parts) => ["recordings", recording.id, ...parts].map(encodeURIComponent).join("/");
+const at = (...parts) => address("recordings", recording.id, ...parts);
 
 function showProblem(error, where = "problem") {
-	const text =
-		error.code === "ffmpeg-missing"
-			? "The clipper needs ffmpeg to read video. Open Terminal, run: winget install Gyan.FFmpeg, then restart Stream Deck."
-			: error.message;
-	$(where).replaceChildren(element("div", {}, text));
+	$(where).replaceChildren(element("div", {}, explain(error)));
 	$(where).hidden = false;
 }
 // Problems with saving have their own place, so opening the next clip can't hide them.
@@ -108,19 +85,23 @@ const recordingName = (startedAt) =>
 
 // Review
 
-async function showRecording(id) {
+async function showRecording(id, clipId) {
 	const opening = ++openCount;
 	closeVideo();
 	recording = clip = null;
 	$("list").hidden = $("review").hidden = true;
 	$("title").textContent = "Opening the recording";
-	const opened = await api(`recordings/${encodeURIComponent(id)}`);
+	$("progress").textContent = "";
+	const slow = setTimeout(() => {
+		$("progress").textContent = "A recording that OBS didn't finish has to be read to its end first. This happens once.";
+	}, SLOW_LOAD_MS);
+	const opened = await api(address("recordings", id)).finally(() => clearTimeout(slow));
 	if (opening !== openCount) return;
 	recording = opened;
 	$("title").textContent = recordingName(recording.startedAt);
 	$("all").hidden = $("review").hidden = false;
 	$("list").hidden = true;
-	const first = recording.clips.find((c) => c.status === "new") ?? recording.clips[0];
+	const first = recording.clips.find((c) => c.id === clipId) ?? recording.clips.find((c) => c.status === "new") ?? recording.clips[0];
 	if (first) await openClip(first);
 	else await lookAt(0);
 }
@@ -156,7 +137,7 @@ function draw() {
 					"span",
 					{ className: "sc-clip-main" },
 					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.labels.join(", ")),
-					element("span", { className: "sc-clip-state", textContent: state }),
+					element("span", { className: "sc-clip-state", textContent: c.short?.file ? `${state}, Short exported` : state }),
 				),
 				element(
 					"span",
@@ -393,24 +374,42 @@ function skip() {
 	if (!bringBack) void openNext();
 }
 
+/** Gives a stretch the person selected themselves a place in the list. */
+async function addIfNew(added, to) {
+	if (added.id) return;
+	const { part, start, end, labels } = added;
+	const { id } = await api(address("recordings", to.id, "parts", part, "clips"), "POST", { start, end, label: labels[0] });
+	added.id = id;
+	to.clips.push(added);
+	to.clips.sort((a, b) => clipPosition(a) - clipPosition(b));
+}
+
+async function makeShort() {
+	if (!clip || !view || !isShown()) return;
+	const { id } = recording;
+	const chosen = clip;
+	try {
+		await addIfNew(chosen, recording);
+		await storing;
+		location.href = `short.html#${address(id, chosen.id)}`;
+	} catch (error) {
+		showProblem(error);
+	}
+}
+
 /** Saves the clip while the next one opens, so there is nothing to wait for. */
 async function save() {
 	if (!clip || clip.saving || !view || !isShown()) return;
 	const saving = clip;
 	const saveTo = recording;
-	const { start, end, labels, part, lastLine } = saving;
+	const { start, end, labels, lastLine } = saving;
 	const name = `${labels.join(", ")} at ${time(clipPosition(saving))}`;
 	saving.saving = true;
 	draw();
 	$("saved-to").textContent = "Saving the clip";
 	try {
-		if (!saving.id) {
-			const added = await api(at("parts", part, "clips"), "POST", { start, end, label: labels[0] });
-			saving.id = added.id;
-			saveTo.clips.push(saving);
-			if (recording === saveTo) recording.clips.sort((a, b) => clipPosition(a) - clipPosition(b));
-		}
-		const path = ["recordings", saveTo.id, "clips", saving.id, "save"].map(encodeURIComponent).join("/");
+		await addIfNew(saving, saveTo);
+		const path = address("recordings", saveTo.id, "clips", saving.id, "save");
 		if (clip === saving) void openNext();
 		await storing;
 		const { file } = await api(path, "POST", { start, end, lastLine });
@@ -506,6 +505,7 @@ for (const button of document.querySelectorAll("[data-move]")) {
 $("play").onclick = togglePlay;
 $("skip").onclick = skip;
 $("save").onclick = save;
+$("short").onclick = makeShort;
 $("label").onchange = (event) => {
 	store({ labels: [event.target.value] });
 	event.target.blur(); // Otherwise the next key would pick another label, not save the clip.
@@ -521,6 +521,7 @@ document.addEventListener("keydown", (event) => {
 		" ": togglePlay,
 		s: save,
 		x: skip,
+		e: makeShort,
 		i: () => setEdgeHere("start"),
 		o: () => setEdgeHere("end"),
 		ArrowUp: () => step(-1),
@@ -561,13 +562,13 @@ $("save-settings").onclick = async (event) => {
 async function open() {
 	clearProblem();
 	clearProblem("save-problem");
-	let id = decodeURIComponent(location.hash.slice(1));
+	let [id = "", clipId] = location.hash.slice(1).split("/").map(decodeURIComponent);
 	try {
 		if (id === "latest") {
 			id = (await api("recordings"))[0]?.id ?? "";
 			history.replaceState(null, "", `#${id}`);
 		}
-		await (id ? showRecording(id) : showList());
+		await (id ? showRecording(id, clipId) : showList());
 	} catch (error) {
 		showProblem(error);
 	}

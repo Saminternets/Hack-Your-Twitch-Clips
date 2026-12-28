@@ -4,6 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import puppeteer from "puppeteer";
 
 /** Makes a video with two audio tracks and keyframes 10 seconds apart, as OBS can. */
 export function makeVideo(file, seconds) {
@@ -12,6 +13,25 @@ export function makeVideo(file, seconds) {
 		"-map", "0", "-map", "1", "-map", "2", "-t", String(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "300", file,
 	]);
 }
+
+/** Makes a video with a red facecam at the bottom left of a blue game, and tracks for everything, mic and game. */
+export function makeStream(file, seconds) {
+	// The mic is a low tone from 5 to 10 seconds in every 20. The game is a steady high tone.
+	const graph = [
+		"[0][1]overlay=20:240[video]",
+		"[2]volume='between(mod(t,20),5,10)':eval=frame,asplit[mic][mic2]",
+		"[3]asplit[game][game2]",
+		"[mic2][game2]amix=2[all]",
+	];
+	execFileSync("ffmpeg", [
+		"-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=640x360:r=30", "-f", "lavfi", "-i", "color=red:s=160x100:r=30",
+		"-f", "lavfi", "-i", "sine=200:r=48000", "-f", "lavfi", "-i", "sine=3000:r=48000", "-filter_complex", graph.join(";"),
+		"-map", "[video]", "-map", "[all]", "-map", "[mic]", "-map", "[game]", "-t", String(seconds),
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "300", "-c:a", "aac", file,
+	]);
+}
+
+export const launchChrome = () => puppeteer.launch({ args: process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : [] });
 
 export const mark = (label, seconds) => ({ type: "mark", at: "2026-01-31T20:00:00.000Z", label, ms: seconds * 1000 });
 export const start = (path) => ({ type: "start", at: "2026-01-31T20:00:00.000Z", recordDirectory: null, path });

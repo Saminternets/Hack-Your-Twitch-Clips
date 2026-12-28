@@ -38,22 +38,24 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Keep a failed save on screen, with the clip's name
 - [ ] Open HEVC recordings faster. The page now says when it is converting, but the first moment can take about 20 seconds (sim 25)
 - [ ] Change one label of a joined clip without replacing the others
+- [ ] Show the first moment while the length of a crashed recording is worked out, which takes about 40 seconds for 3 GB
 - [ ] Change how much time each label adds from the settings
 
 ## Step 3: Vertical editor and export
 
 - [ ] Make it a Short in one step: a saved clip opens with the facecam layout, captions and balanced sound already applied, ready to export
-- [ ] Saved layouts, with facecam above gameplay as the default, set once (sim 6)
-- [ ] A short hook title over the first few seconds
-- [ ] Read mic, game and music as separate tracks from the OBS recording, with a name for each (sim 7)
-- [ ] Set the mic and game volume per clip and hear the mix before exporting
-- [ ] Lower the game automatically while the mic is talking, with a control for how much
-- [ ] Even out loudness so every clip plays at a similar volume
-- [ ] Mute the music track on export (sim 16)
-- [ ] Drag text into place, snapping to the area Shorts and Reels leave clear (sim 14)
+- [x] Saved layouts, with facecam above gameplay as the default, set once (sim 6)
+- [x] A short hook title over the first few seconds
+- [x] Read mic, game and music as separate tracks from the OBS recording, and say once which is which (sim 7)
+- [x] Set the mic and game volume per clip and hear the mix before exporting
+- [x] Lower the game automatically while the mic is talking, with a control for how much
+- [x] Even out loudness so every clip plays at a similar volume
+- [x] Mute the music track on export unless you turn it up (sim 16)
+- [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
 - [ ] Automatic captions made on this computer, which you can correct (sim 15)
-- [ ] Warn when a clip passes 60 seconds (sim 16)
-- [ ] Export at 1080 x 1920, one clip or all saved clips at once
+- [x] Warn when a clip passes 60 seconds (sim 16)
+- [x] Export one clip at 1080 x 1920
+- [ ] Export all saved clips at once
 
 ## Later
 

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,6 +13,7 @@ const IN_USE_MS = 10 * 60_000;
 const MAX_JOBS = 2;
 /** A file changed this recently may still be recording, and reading all of it would slow the stream. */
 const RECORDING_MS = 30_000;
+const SHORT_WIDTH = 1080;
 const PEAKS_PER_SECOND = 10;
 const SAMPLE_RATE = 8000;
 
@@ -116,7 +117,7 @@ export async function preview(source: string, start: number, end: number, urgent
 /** The file for a preview the page was told about. */
 export function previewFile(name: string): string | null {
 	const file = join(CACHE, name);
-	return /^[0-9a-f]{32}\.mp4$/.test(name) && existsSync(file) ? touch(file) : null;
+	return /^[0-9a-f]{32}\.(mp4|wav)$/.test(name) && existsSync(file) ? touch(file) : null;
 }
 
 async function keyframeBefore(source: string, seconds: number): Promise<number> {
@@ -132,17 +133,21 @@ async function keyframeBefore(source: string, seconds: number): Promise<number> 
 
 /** Cuts a full-quality clip exactly at the chosen times, with every audio track kept separate. */
 export async function saveClip(source: string, start: number, end: number, folder: string, name: string): Promise<string> {
+	return writeClip(source, start, folder, name, [
+		"-ss", String(start), "-i", source, "-t", String(end - start),
+		"-map", "0:v:0", "-map", "0:a?",
+		"-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+	]);
+}
+
+/** Runs ffmpeg into a file that gets its real name only once it is complete. Never replaces a file. */
+async function writeClip(source: string, start: number, folder: string, name: string, args: string[]): Promise<string> {
 	const { length } = await inspect(source);
 	if (length !== null && start >= length) throw new RangeError("That is past the end of the video.");
 	mkdirSync(folder, { recursive: true });
 	const partial = join(folder, `${name}.${randomUUID().slice(0, 8)}.partial.mp4`);
 	try {
-		const { code, stderr } = await ffmpeg([
-			"-v", "error", "-y", "-ss", String(start), "-i", source, "-t", String(end - start),
-			"-map", "0:v:0", "-map", "0:a?",
-			"-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
-			"-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partial,
-		], true);
+		const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, "-movflags", "+faststart", partial], true);
 		if (code !== 0) throw new Error(`ffmpeg could not cut the clip. ${stderr.trim().split("\n").at(-1) ?? ""}`);
 		if (!(await inspect(partial)).length) throw new Error("There is no video at those times.");
 		let file = join(folder, `${name}.mp4`);
@@ -152,6 +157,66 @@ export async function saveClip(source: string, start: number, end: number, folde
 	} finally {
 		rmSync(partial, { force: true });
 	}
+}
+
+/** One audio track of a stretch, kept in step with the video even where the track starts late. */
+export const sound = (source: string, track: number, from: number, to: number): Promise<string> =>
+	cached(source, `sound ${track} ${from} ${to}`, "wav", [
+		"-ss", String(from), "-i", source, "-t", String(to - from), "-map", `0:a:${track}`,
+		"-af", "aresample=48000:async=1:first_pts=0", "-ac", "2", "-c:a", "pcm_s16le",
+	], true);
+
+/** A rectangle, in shares of the picture's width and height from 0 to 1. */
+export type Box = { x: number; y: number; w: number; h: number };
+export type Short = {
+	/** Parts of the picture, stacked from the top. Each fills the width and is `height` pixels tall. */
+	pieces: { box: Box; height: number }[];
+	/** A 1080 x 1920 PNG laid over the video for its first seconds. */
+	title: { image: Uint8Array; seconds: number } | null;
+	/** The finished sound mix, as a WAV. */
+	mix: Uint8Array;
+};
+
+/** Makes the vertical video for Shorts and Reels. */
+export async function exportShort(source: string, start: number, end: number, folder: string, name: string, { pieces, title, mix }: Short): Promise<string> {
+	const scratch = join(CACHE, randomUUID());
+	const mixFile = `${scratch}.wav`;
+	const titleFile = `${scratch}.png`;
+	try {
+		mkdirSync(CACHE, { recursive: true });
+		writeFileSync(mixFile, mix);
+		if (title) writeFileSync(titleFile, title.image);
+		const cut = pieces.map(
+			({ box: { x, y, w, h }, height }, i) =>
+				`[in${i}]crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},scale=${SHORT_WIDTH}:${height}:flags=lanczos,setsar=1[piece${i}]`,
+		);
+		const all = (label: string) => pieces.map((_, i) => `[${label}${i}]`).join("");
+		const filters = [
+			`[0:v:0]split=${pieces.length}${all("in")}`,
+			...cut,
+			`${all("piece")}${pieces.length > 1 ? `vstack=inputs=${pieces.length}` : "null"}[picture]`,
+			title ? `[picture][2:v]overlay=enable='lt(t,${title.seconds})',format=yuv420p[video]` : "[picture]format=yuv420p[video]",
+			`[1:a]${await evenLoudness(mixFile)}[audio]`,
+		];
+		return await writeClip(source, start, folder, name, [
+			"-ss", String(start), "-t", String(end - start), "-i", source, "-i", mixFile, ...(title ? ["-i", titleFile] : []),
+			"-filter_complex", filters.join(";"), "-map", "[video]", "-map", "[audio]", "-t", String(end - start),
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+		]);
+	} finally {
+		rmSync(mixFile, { force: true });
+		rmSync(titleFile, { force: true });
+	}
+}
+
+/** The filter that brings a mix to the loudness YouTube plays at, so every Short sounds equally loud. */
+async function evenLoudness(file: string): Promise<string> {
+	const target = "loudnorm=I=-14:TP=-1:LRA=11";
+	const { stderr } = await ffmpeg(["-i", file, "-af", `${target}:print_format=json`, "-f", "null", "-"], true);
+	const measured = (name: string) => Number(new RegExp(`"${name}" : "(-?[\\d.]+)"`).exec(stderr)?.[1] ?? NaN);
+	const [i, tp, lra, threshold, offset] = ["input_i", "input_tp", "input_lra", "input_thresh", "target_offset"].map(measured);
+	if ([i, tp, lra, threshold, offset].some(Number.isNaN)) return "anull"; // Silence has no loudness to change.
+	return `${target}:measured_I=${i}:measured_TP=${tp}:measured_LRA=${lra}:measured_thresh=${threshold}:offset=${offset}:linear=true`;
 }
 
 export const thumbnail = (source: string, at: number): Promise<string> =>
@@ -172,7 +237,7 @@ export async function peaks(file: string): Promise<number[]> {
 	return result;
 }
 
-type Info = { hasVideo: boolean; length: number | null; startsAt: number; playable: boolean; playableSound: boolean };
+type Info = { hasVideo: boolean; length: number | null; startsAt: number; playable: boolean; playableSound: boolean; tracks: number };
 const inspected = new Map<string, Info>();
 
 const seconds = ([, hours, minutes, rest]: string[]): number => Number(hours) * 3600 + Number(minutes) * 60 + Number(rest);
@@ -199,6 +264,7 @@ async function inspect(source: string): Promise<Info> {
 			length: length ? seconds(length) : hasVideo && !stillRecording ? await measure(source) : null,
 			startsAt: Number(/Duration:.*start: (-?[\d.]+)/.exec(stderr)?.[1] ?? 0),
 			playable: /Video: (h264|av1|vp9)\b[^\n]*\byuv(j)?420p\b/.test(stderr),
+			tracks: stderr.match(/Stream #\S+ Audio: |: Audio: /g)?.length ?? 0,
 			playableSound: /Audio: (aac|opus|mp3)\b/.test(stderr),
 		};
 		inspected.set(key, info);
@@ -208,4 +274,7 @@ async function inspect(source: string): Promise<Info> {
 
 export const hasVideo = async (source: string): Promise<boolean> => (await inspect(source)).hasVideo;
 
-export const duration = async (source: string): Promise<number | null> => (await inspect(source)).length;
+export const lengthAndTracks = async (source: string): Promise<{ length: number | null; tracks: number }> => {
+	const { length, tracks } = await inspect(source);
+	return { length, tracks };
+};
