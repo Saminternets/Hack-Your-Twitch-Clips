@@ -33,5 +33,16 @@ export function toCaptions(words) {
 	});
 }
 
+/** Makes captions again around the ones that were corrected by hand, which stay as they are. */
+export function remakeCaptions(words, captions) {
+	const kept = captions.filter(({ edited }) => edited).sort((a, b) => a.start - b.start);
+	const between = [{ start: -Infinity, end: -Infinity }, ...kept].map(({ end }, i) => {
+		const until = kept[i]?.start ?? Infinity;
+		const inside = words.filter((word) => (word.start + word.end) / 2 >= end && (word.start + word.end) / 2 < until);
+		return toCaptions(inside).map((caption) => ({ ...caption, start: Math.max(end, caption.start), end: Math.min(until, caption.end) }));
+	});
+	return between.flatMap((made, i) => (kept[i] ? [...made, kept[i]] : made));
+}
+
 /** The caption at a moment in the clip, if there is one. */
 export const captionAt = (captions, seconds) => captions.find(({ start, end, text }) => text.trim() && seconds >= start && seconds < end);

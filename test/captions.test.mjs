@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { findSpeech, readWords, toRecordingTimes } from "../app/speech.ts";
-import { captionAt, toCaptions } from "../app/web/captions.js";
+import { captionAt, remakeCaptions, toCaptions } from "../app/web/captions.js";
 import { launchChrome, makeStream, mark, start, startReview, writeMarkers } from "./helpers.mjs";
 
 const line = (from, to, text) => `{"start":${from},"end":${to},"text":"${text}","language":"en"}\n`;
@@ -48,6 +48,14 @@ test("captions are short, and break at sentences and pauses", () => {
 	assert.ok(captions[2].end < 4);
 	assert.equal(captionAt(captions, 5), undefined);
 	assert.equal(captionAt(captions, 9.2).text, "Wow");
+});
+
+test("making captions again keeps the corrected ones", () => {
+	const words = "one two three four five six".split(" ").map((text, i) => ({ start: i, end: i + 0.9, text }));
+	const corrected = { start: 2, end: 4, text: "Three, four", edited: true };
+	const captions = remakeCaptions(words, [{ start: 0, end: 2, text: "wrong" }, corrected]);
+	assert.deepEqual(captions.map(({ start, end, text }) => [start, end, text]), [[0, 2, "one two"], [2, 4, "Three, four"], [4, 6.2, "five six"]]);
+	assert.equal(captions[1], corrected);
 });
 
 const folder = mkdtempSync(join(tmpdir(), "captions-"));
@@ -150,6 +158,18 @@ test("moving the captions doesn't move the title", async () => {
 	await page.keyboard.press("ArrowUp");
 	assert.equal(await top("title"), title);
 	assert.notEqual(await top("caption"), caption);
+});
+
+test("a correction survives making captions again after the clip became longer", async () => {
+	await review.call("recordings/stream/clips/1", "PUT", { start: 20, end: 34, status: "new" });
+	await page.reload();
+	await page.waitForFunction(() => !document.getElementById("export").disabled);
+	const status = () => page.$eval("#caption-status", (element) => element.textContent);
+	assert.match(await status(), /longer than when these captions were made/);
+	await page.click("#make-captions");
+	await finished();
+	assert.deepEqual(await lines(), ["Oh no.", "Big jump"]);
+	assert.match(await status(), /^Check the words/);
 });
 
 test("an ffmpeg without Whisper gets a clear message", async () => {

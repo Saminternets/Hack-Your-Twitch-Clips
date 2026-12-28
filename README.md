@@ -38,7 +38,7 @@ Press **E** on any clip to turn it into a vertical video for YouTube Shorts and 
 1. The first time, drag a box around your facecam. It goes above the game in every Short.
 2. If OBS records your mic, game or music on their own tracks, say which track is which. Each gets its own volume, and the game goes down while you talk. Music is off unless you turn it up, because it can get a video blocked.
 3. Type a title for the first few seconds and drag it into place. It stays inside the area the apps leave clear.
-4. Press **Make captions** to have your words written on the video, a few at a time. Correct them in the list, and empty a line to leave it out.
+4. Press **Make captions** to have your words written on the video, a few at a time. Correct them in the list, and empty a line to leave it out. Lines you corrected stay when you make captions again.
 5. Press **E** again to export. The video goes in a **Shorts** folder inside your clips folder.
 
 Your layout, title style and sound carry over to the next Short.

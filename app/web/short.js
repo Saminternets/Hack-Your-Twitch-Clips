@@ -1,11 +1,13 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
-import { captionAt, toCaptions } from "./captions.js";
+import { captionAt, remakeCaptions } from "./captions.js";
 import { drawPicture, drawText, facecamPart, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
 import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
 const SHORT_LIMIT = 180;
 const MAX_DRIFT = 0.12;
+/** Seconds a clip has to grow before its captions are worth making again. */
+const NOTICEABLE = 0.5;
 const ROLES = { all: "Everything", mic: "Mic", game: "Game", music: "Music", off: "Not used" };
 const DEFAULTS = {
 	layout: "facecam",
@@ -20,7 +22,7 @@ const DEFAULTS = {
 	duck: 60,
 };
 /** What belongs to one clip. Everything else carries over to the next Short. Caption times are in the recording. */
-const OWN = { title: "", x: WIDTH / 2, y: 760, captions: [] };
+const OWN = { title: "", x: WIDTH / 2, y: 760, captions: [], captioned: null };
 
 const video = $("video");
 const context = $("picture").getContext("2d");
@@ -110,7 +112,7 @@ async function loadSounds() {
 
 /** Keeps the design for this clip, and as the starting point for the next one. */
 function store() {
-	const { title, x, y, captions, ...last } = design;
+	const { title, x, y, captions, captioned, ...last } = design;
 	const failed = (error) => showProblem(error);
 	api(at("clips", clip.id, "short"), "PUT", design).catch(failed);
 	api("settings", "PUT", { short: { ...shared, last } }).catch(failed);
@@ -322,6 +324,10 @@ for (const [name, keys] of Object.entries(TEXTS)) {
 
 function drawCaptionList() {
 	const inClip = design.captions.filter(({ start, end }) => end > clip.start && start < clip.end);
+	const { start = 0, end = Infinity } = design.captioned ?? {};
+	if (clip.start < start - NOTICEABLE || clip.end > end + NOTICEABLE) {
+		$("caption-status").textContent = "The clip is longer than when these captions were made. Make them again to add the rest. Lines you corrected stay.";
+	}
 	$("make-captions").textContent = design.captions.length ? "Make them again" : "Make captions";
 	$("captions").replaceChildren(
 		...inClip.map((caption) => {
@@ -329,6 +335,7 @@ function drawCaptionList() {
 			input.setAttribute("aria-label", `Caption at ${minutes(Math.max(0, caption.start - clip.start))}`);
 			input.oninput = () => {
 				caption.text = input.value;
+				caption.edited = true;
 				draw();
 			};
 			input.onchange = store;
@@ -363,8 +370,9 @@ async function makeCaptions() {
 	const following = setInterval(showSpeechStatus, 1000);
 	try {
 		const words = await api(at("clips", clip.id, "captions"), "POST", { track, isMic: roles[track] === "mic", start: clip.start, end: clip.end });
-		design.captions = toCaptions(words);
-		$("caption-status").textContent = words.length ? "Check the words. Empty a line to leave it out." : "No speech was heard in this clip.";
+		design.captions = remakeCaptions(words, design.captions);
+		design.captioned = { start: clip.start, end: clip.end };
+		$("caption-status").textContent = design.captions.length ? "Check the words. Empty a line to leave it out." : "No speech was heard in this clip.";
 		drawCaptionList();
 		draw();
 		store();

@@ -1,6 +1,6 @@
 # Feature list
 
-The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 31 findings from simulated streams.
+The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 33 findings from simulated streams.
 
 ## Step 1: Stream Deck buttons
 
@@ -57,6 +57,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Mute the music track on export unless you turn it up (sim 16)
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
 - [x] Automatic captions made on this computer, which you can correct (sim 15)
+- [x] Keep corrected lines when captions are made again (sim 32)
+- [x] Say so when a clip became longer than its captions (sim 33)
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
 - [ ] Export all saved clips at once
