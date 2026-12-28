@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>Stream Clipper settings</title>
+		<style>
+			body { margin: 12px; background: #2d2d2d; color: #d8d8d8; font: 12px "Segoe UI", system-ui, sans-serif; }
+			label { display: grid; grid-template-columns: 90px 1fr; align-items: center; margin-bottom: 8px; }
+			input { padding: 6px; border: 1px solid #555; background: #3d3d3d; color: inherit; font: inherit; }
+			h2 { margin: 16px 0 8px; font-size: 12px; }
+			p { color: #a8a8a8; line-height: 1.4; }
+		</style>
+	</head>
+	<body>
+		<label>Label <input id="label" placeholder="Uses the button's name" maxlength="40" /></label>
+		<h2>OBS connection (shared by all buttons)</h2>
+		<label>Port <input id="port" placeholder="4455" inputmode="numeric" /></label>
+		<label>Password <input id="password" type="password" /></label>
+		<p>In OBS, open Tools, then WebSocket Server Settings. Turn the server on, then copy its port and password here.</p>
+		<script src="mark.js"></script>
+	</body>
+</html>

@@ -1,0 +1,131 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+	"Name": "Stream Clipper",
+	"Version": "0.1.0.0",
+	"Author": "Saminternets",
+	"Actions": [
+		{
+			"Name": "Funny",
+			"UUID": "com.saminternets.stream-clipper.funny",
+			"Icon": "imgs/actions/funny-icon",
+			"Tooltip": "Marks a funny moment in the current OBS recording.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Name": "Ready",
+					"Image": "imgs/actions/funny",
+					"Title": "Funny",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#F1F4E8"
+				},
+				{
+					"Name": "After a press",
+					"Image": "imgs/actions/funny-saved",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#0A2821"
+				}
+			],
+			"DisableAutomaticStates": true
+		},
+		{
+			"Name": "Big play",
+			"UUID": "com.saminternets.stream-clipper.big-play",
+			"Icon": "imgs/actions/big-play-icon",
+			"Tooltip": "Marks a big play in the current OBS recording.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Name": "Ready",
+					"Image": "imgs/actions/big-play",
+					"Title": "Big play",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#F1F4E8"
+				},
+				{
+					"Name": "After a press",
+					"Image": "imgs/actions/big-play-saved",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#0A2821"
+				}
+			],
+			"DisableAutomaticStates": true
+		},
+		{
+			"Name": "Story",
+			"UUID": "com.saminternets.stream-clipper.story",
+			"Icon": "imgs/actions/story-icon",
+			"Tooltip": "Marks a story or good conversation in the current OBS recording.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Name": "Ready",
+					"Image": "imgs/actions/story",
+					"Title": "Story",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#F1F4E8"
+				},
+				{
+					"Name": "After a press",
+					"Image": "imgs/actions/story-saved",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#0A2821"
+				}
+			],
+			"DisableAutomaticStates": true
+		},
+		{
+			"Name": "Mark",
+			"UUID": "com.saminternets.stream-clipper.mark",
+			"Icon": "imgs/actions/mark-icon",
+			"Tooltip": "Marks any moment worth a look in the current OBS recording.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Name": "Ready",
+					"Image": "imgs/actions/mark",
+					"Title": "Mark",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#F1F4E8"
+				},
+				{
+					"Name": "After a press",
+					"Image": "imgs/actions/mark-saved",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#0A2821"
+				}
+			],
+			"DisableAutomaticStates": true
+		}
+	],
+	"Category": "Stream Clipper",
+	"CategoryIcon": "imgs/plugin/category-icon",
+	"CodePath": "bin/plugin.js",
+	"Description": "Mark good moments while you record, then turn them into Shorts and Reels.",
+	"Icon": "imgs/plugin/marketplace",
+	"SDKVersion": 3,
+	"Software": {
+		"MinimumVersion": "7.1"
+	},
+	"OS": [
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
+	],
+	"Nodejs": {
+		"Version": "24"
+	},
+	"UUID": "com.saminternets.stream-clipper"
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.sdPlugin/bin/
+*.sdPlugin/logs/
+
+# Recordings and markers are personal, so keep them out of the repo
+*.mkv
+*.mp4
+*.mov
+*.jsonl
