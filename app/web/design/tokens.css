@@ -1,0 +1,37 @@
+/* Stream Clipper: values copied from the design system */
+@font-face{font-family:"Anybody Wide";src:url("fonts/Anybody-Wide.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Anybody Narrow";src:url("fonts/Anybody-Narrow.woff2") format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("fonts/AtkinsonHyperlegibleNext.woff2") format("woff2");font-weight:200 800;font-display:swap}
+:root{
+ --black: #000000;
+ --panel: #262626;
+ --field: #141414;
+ --white: #ffffff;
+ --grey: #b8b8b8;
+ --line: #8c8c8c;
+ --line-soft: #3a3a3a;
+ --red: #e5142b;
+ --space-1: 4px;
+ --space-2: 8px;
+ --space-3: 12px;
+ --space-4: 16px;
+ --space-6: 24px;
+ --space-8: 32px;
+ --radius-footage: 0px;
+ --radius-control: 8px;
+ --radius-key: 18%;
+ --safe-top: 288px;
+ --safe-bottom: 672px;
+ --safe-side: 162px;
+ --font-wide: "Anybody Wide", "Arial Black", sans-serif;
+ --font-narrow: "Anybody Narrow", "Arial Narrow", sans-serif;
+ --font-text: "Atkinson Hyperlegible Next", "Segoe UI", sans-serif;
+}
+.title{font-family:var(--font-wide);font-size:32px;line-height:36px;font-weight:800}
+.heading{font-family:var(--font-wide);font-size:20px;line-height:26px;font-weight:750}
+.time-large{font-family:var(--font-narrow);font-size:44px;line-height:44px;font-weight:700}
+.time{font-family:var(--font-narrow);font-size:20px;line-height:24px;font-weight:650}
+.body{font-family:var(--font-text);font-size:16px;line-height:24px;font-weight:400}
+.label{font-family:var(--font-text);font-size:16px;line-height:20px;font-weight:650}
+.small{font-family:var(--font-text);font-size:14px;line-height:20px;font-weight:400}
+.caption-video{font-family:var(--font-wide);font-size:88px;line-height:94px;font-weight:850}

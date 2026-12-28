@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width" />
+		<title>Stream Clipper</title>
+		<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23e5142b'/%3E%3Cpath d='M16 7l10 10v7L16 14 6 24v-7Z' fill='white'/%3E%3C/svg%3E" />
+		<link rel="stylesheet" href="design/tokens.css" />
+		<link rel="stylesheet" href="design/bundle.css" />
+		<link rel="stylesheet" href="page.css" />
+	</head>
+	<body class="sc-app">
+		<svg hidden>
+			<symbol id="shape-funny" viewBox="0 0 32 32"><path d="M1 7h30v3a15 15 0 0 1-30 0Z" /></symbol>
+			<symbol id="shape-play" viewBox="0 0 32 32"><path d="M16 3 31 18v11L16 14 1 29V18Z" /></symbol>
+			<symbol id="shape-story" viewBox="0 0 32 32"><path d="M6 3h20a4 4 0 0 1 4 4v13a4 4 0 0 1-4 4H15l-8 7v-7H6a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z" /></symbol>
+			<symbol id="shape-mark" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M16 3a13 13 0 1 1 0 26 13 13 0 0 1 0-26Zm0 7a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z" /></symbol>
+		</svg>
+
+		<header>
+			<h1 class="title" id="title">Your recordings</h1>
+			<span class="sc-muted" id="progress"></span>
+			<a class="sc-btn" id="all" href="#" hidden>All recordings</a>
+			<button class="sc-btn" id="settings-button">Settings</button>
+		</header>
+
+		<div id="problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
+		<div id="save-problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
+
+		<main id="list" hidden></main>
+
+		<main id="review" hidden>
+			<div class="strip-area">
+				<div class="sc-strip" id="strip"></div>
+				<div class="sc-strip-ends sc-time sc-muted"><span>0:00:00</span><span id="total"></span></div>
+			</div>
+			<div class="columns">
+				<section id="stage">
+					<div class="footage">
+						<video id="video" playsinline></video>
+						<p id="loading" role="status">Loading this part of the recording</p>
+					</div>
+					<div class="controls">
+						<button class="sc-btn" id="play">Play</button>
+						<span class="sc-time-large" id="now">0:00:00</span>
+						<select class="sc-field" id="label" aria-label="Label"></select>
+						<button class="sc-btn" id="skip">Skip <kbd>X</kbd></button>
+						<button class="sc-btn sc-btn-main" id="save">Save clip <kbd>S</kbd></button>
+					</div>
+					<div class="sc-trim" id="trim">
+						<div class="sc-trim-track" id="track">
+							<svg class="sc-trim-wave" id="wave" preserveAspectRatio="none"></svg>
+							<div class="sc-trim-clip" id="clip-area"></div>
+							<div id="presses"></div>
+							<div id="playhead"></div>
+							<button class="sc-trim-handle is-in" id="handle-start" role="slider" aria-label="Clip start"></button>
+							<button class="sc-trim-handle is-out" id="handle-end" role="slider" aria-label="Clip end"></button>
+						</div>
+					</div>
+					<div class="read">
+						<div>
+							<span class="sc-time" id="start"></span>
+							<button class="sc-btn" data-move="start" data-by="-5" aria-label="Start 5 seconds earlier">&minus;5 s</button>
+							<button class="sc-btn" data-move="start" data-by="5" aria-label="Start 5 seconds later">+5 s</button>
+						</div>
+						<span class="sc-muted" id="length"></span>
+						<div>
+							<button class="sc-btn" data-move="end" data-by="-5" aria-label="End 5 seconds earlier">&minus;5 s</button>
+							<button class="sc-btn" data-move="end" data-by="5" aria-label="End 5 seconds later">+5 s</button>
+							<span class="sc-time" id="end"></span>
+						</div>
+					</div>
+					<p class="sc-muted" id="saved-to" role="status"></p>
+					<p class="sc-muted small">Space plays the clip. I and O set the start and end where you are. Up and down change clips. Click the line at the top to look anywhere else.</p>
+				</section>
+				<ol id="clips"></ol>
+			</div>
+		</main>
+
+		<dialog id="settings" class="sc-app">
+			<form method="dialog">
+				<h2 class="heading">Settings</h2>
+				<label>Save clips in this folder <input class="sc-field" id="folder" spellcheck="false" /></label>
+				<label class="sc-check"><input type="checkbox" id="open-when-finished" /> Open this page when a recording ends</label>
+				<p id="settings-problem" role="alert"></p>
+				<div class="buttons">
+					<button class="sc-btn" type="button" id="cancel-settings">Cancel</button>
+					<button class="sc-btn sc-btn-main" id="save-settings" type="submit">Save settings</button>
+				</div>
+			</form>
+		</dialog>
+		<script type="module" src="page.js"></script>
+	</body>
+</html>

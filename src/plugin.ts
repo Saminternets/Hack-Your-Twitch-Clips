@@ -1,7 +1,10 @@
-import streamDeck from "@elgato/streamdeck";
-import { MarkAction } from "./mark-action";
-import { MarkerStore } from "./marker-store";
-import { type ObsSettings, Recorder } from "./recorder";
+import { join } from "node:path";
+import streamDeck, { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
+import { readSettings } from "../app/recordings.ts";
+import { prepareFirstClip, startServer } from "../app/server.ts";
+import { MarkAction } from "./mark-action.ts";
+import { MarkerStore } from "./marker-store.ts";
+import { type ObsSettings, Recorder } from "./recorder.ts";
 
 const PLUGIN = "com.saminternets.stream-clipper";
 const ACTIONS = { funny: "Funny", "big-play": "Big play", story: "Story", mark: "Mark" };
@@ -10,10 +13,28 @@ const ACTIONS = { funny: "Funny", "big-play": "Big play", story: "Story", mark: 
 streamDeck.logger.setLevel("info");
 const log = (message: string) => void streamDeck.logger.info(message);
 
-const recorder = new Recorder(new MarkerStore(), log);
+const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log);
+
+/** Opens a finished recording ready to edit. Its video starts loading while the browser does. */
+const review = async (id: string) => {
+	if (!reviewPage || !readSettings().openWhenFinished) return;
+	void prepareFirstClip(id).catch(() => {}); // The page shows the reason if this fails.
+	await streamDeck.system.openUrl(`${reviewPage}/#${id}`);
+};
+
+/** A key that opens the latest recording. */
+class ReviewAction extends SingletonAction {
+	override readonly manifestId = `${PLUGIN}.review`;
+	override onKeyDown = (ev: KeyDownEvent) =>
+		reviewPage ? streamDeck.system.openUrl(`${reviewPage}/#latest`) : ev.action.showAlert();
+}
+
+const recorder = new Recorder(new MarkerStore(), log, review);
 for (const [id, label] of Object.entries(ACTIONS)) {
 	streamDeck.actions.registerAction(new MarkAction(`${PLUGIN}.${id}`, label, recorder, log));
 }
+
+streamDeck.actions.registerAction(new ReviewAction());
 
 streamDeck.settings.onDidReceiveGlobalSettings<ObsSettings>((ev) => void recorder.configure(ev.settings));
 

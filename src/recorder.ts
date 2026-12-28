@@ -1,5 +1,5 @@
 import OBSWebSocket from "obs-websocket-js/json";
-import type { MarkerStore } from "./marker-store";
+import type { MarkerStore } from "./marker-store.ts";
 
 export type ObsSettings = { port?: string; password?: string };
 export type MarkResult = { ok: true; ms: number } | { ok: false; reason: "no-obs" | "not-recording" | "paused" | "no-reply" };
@@ -21,6 +21,7 @@ export class Recorder {
 	constructor(
 		private readonly store: MarkerStore,
 		private readonly log: Log,
+		private readonly onFinished: (id: string) => unknown = () => {},
 	) {
 		this.obs.on("ConnectionClosed", () => {
 			if (!this.connected) return;
@@ -33,7 +34,12 @@ export class Recorder {
 			if (outputState === "OBS_WEBSOCKET_OUTPUT_STARTED") {
 				void this.attempted(() => this.sync(outputPath));
 			}
-			if (outputState === "OBS_WEBSOCKET_OUTPUT_STOPPED") void this.attempted(() => this.store.close(outputPath ?? null));
+			if (outputState === "OBS_WEBSOCKET_OUTPUT_STOPPED") {
+				void this.attempted(() => {
+					const id = this.store.close(outputPath ?? null);
+					if (id) return this.onFinished(id);
+				});
+			}
 		});
 		this.obs.on("RecordFileChanged", ({ newOutputPath }) => {
 			void this.attempted(async () => {
