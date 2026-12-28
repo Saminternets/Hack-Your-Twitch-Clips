@@ -1,5 +1,5 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
-import { drawPicture, drawTitle, HEIGHT, pieces, placeTitle, titleImage, WIDTH } from "./frame.js";
+import { drawPicture, drawTitle, facecamPart, HEIGHT, pieces, placeTitle, titleImage, WIDTH } from "./frame.js";
 import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
@@ -208,7 +208,8 @@ function setRole(track, role) {
 
 // The picture
 
-const stack = () => pieces(design, shared.facecam, { width: video.videoWidth, height: video.videoHeight });
+const source = () => ({ width: video.videoWidth, height: video.videoHeight });
+const stack = () => pieces(design, shared.facecam, source());
 const titleSeconds = () => design.titleSeconds || Infinity;
 
 function draw() {
@@ -289,7 +290,9 @@ handle.addEventListener("blur", () => ($("clear-area").hidden = true));
 
 let box;
 function drawBox() {
-	Object.assign($("facecam-box").style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
+	const place = (id, { x, y, w, h }) => Object.assign($(id).style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+	place("facecam-box", box);
+	place("facecam-part", facecamPart(box, source()));
 }
 function chooseFacecam() {
 	video.pause();
@@ -423,7 +426,11 @@ window.addEventListener("beforeunload", (event) => exporting && event.preventDef
 
 document.addEventListener("keydown", (event) => {
 	if (!clip || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-	if (event.target.closest("textarea, select, input, dialog")) return;
+	if (event.target.closest("dialog")) return;
+	if (event.target.closest("textarea, select, input:not([type=range])")) {
+		if (event.key === "Escape") event.target.blur(); // So the shortcuts work again.
+		return;
+	}
 	const isSpace = event.key === " " && !event.target.closest("button, summary, a");
 	if (!isSpace && event.key.toLowerCase() !== "e") return;
 	event.preventDefault();

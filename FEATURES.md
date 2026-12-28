@@ -1,6 +1,6 @@
 # Feature list
 
-The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 27 findings from simulated streams.
+The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 31 findings from simulated streams.
 
 ## Step 1: Stream Deck buttons
 
@@ -49,6 +49,10 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Read mic, game and music as separate tracks from the OBS recording, and say once which is which (sim 7)
 - [x] Set the mic and game volume per clip and hear the mix before exporting
 - [x] Lower the game automatically while the mic is talking, with a control for how much
+- [x] Tell talking apart from a mic's steady hiss (sim 28)
+- [x] Keep long words inside the picture (sim 29)
+- [x] Keep the shortcuts working after moving a slider, and leave the title with Escape (sim 30)
+- [x] Show which part of the facecam box will be used (sim 31)
 - [x] Even out loudness so every clip plays at a similar volume
 - [x] Mute the music track on export unless you turn it up (sim 16)
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)

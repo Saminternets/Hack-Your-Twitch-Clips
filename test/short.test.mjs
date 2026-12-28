@@ -149,6 +149,61 @@ test("mic and game have their own volume, and the game goes down while the mic t
 	assert.notEqual(noMic, lowered);
 });
 
+test("a mic's steady hiss doesn't count as talking", async () => {
+	await open();
+	const talking = await page.evaluate(async () => {
+		const { talkingCurve } = await import("./mix.js");
+		// Hiss at -38 dB, first alone and then with someone talking from 2 to 3 seconds.
+		const share = (loudness) => {
+			const mic = new AudioBuffer({ length: 6 * 48_000, sampleRate: 48_000 });
+			const samples = mic.getChannelData(0);
+			for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (i >= 96_000 && i < 144_000 ? loudness : 0.022);
+			const curve = talkingCurve([mic]).getChannelData(0);
+			return [curve[1 * 8000], curve[2.5 * 8000], curve[5 * 8000]];
+		};
+		return [share(0.022), share(0.3)];
+	});
+	assert.deepEqual(talking, [[0, 0, 0], [0, 1, 0]]);
+});
+
+test("a very long word stays inside the clear area", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.type("#title", "Nooooooooooooooooooooooooooooooooooooo");
+	const [left, width] = await page.$eval("#title-handle", ({ style }) => [style.left, style.width].map(Number.parseFloat));
+	assert.ok(left - width / 2 >= 15 && left + width / 2 <= 85, `${width}% wide around ${left}%`);
+	// An ordinary long word gets smaller instead of being broken.
+	const lines = await page.evaluate(async () => {
+		const { placeTitle } = await import("./frame.js");
+		return placeTitle(document.createElement("canvas").getContext("2d"), { title: "Unbelievable!", style: "plate", x: 540, y: 700 }).lines;
+	});
+	assert.deepEqual(lines, ["Unbelievable!"]);
+});
+
+test("the shortcuts work after moving a slider and after leaving the title", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.focus("#game-x");
+	await page.keyboard.press("Space");
+	await page.waitForFunction(() => document.getElementById("play").textContent === "Pause");
+	await page.keyboard.press("Space");
+	await page.click("#title");
+	await page.keyboard.type("Hey");
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("e");
+	assert.equal(await page.$eval("#title", (field) => field.value), "Hey");
+	await page.waitForFunction(() => /^Exported/.test(document.getElementById("exported").textContent));
+});
+
+test("choosing the facecam shows which part will be used", async () => {
+	await open();
+	const shape = (name) => page.$eval(name, (element) => element.getBoundingClientRect().toJSON());
+	await page.waitForSelector("#facecam[open]");
+	const [box, part] = [await shape("#facecam-box"), await shape("#facecam-part")];
+	assert.ok(Math.abs(part.width / part.height - 1080 / 640) < 0.02);
+	assert.ok(part.top >= box.top - 1 && part.bottom <= box.bottom + 1 && part.left >= box.left - 1 && part.right <= box.right + 1);
+});
+
 test("the sound plays in step with the picture", async () => {
 	await set({ facecam: FACECAM, roles: ["off", "mic", "game"] });
 	await page.evaluateOnNewDocument(() => {

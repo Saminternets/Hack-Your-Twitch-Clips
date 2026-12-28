@@ -5,6 +5,8 @@ const RATE = 48_000;
 const STEP = 0.05;
 const TALKING = 0.15;
 const QUIETEST_TALK = 0.008;
+/** Talking stands out this much from the steady hiss or hum of a mic. */
+const ABOVE_NOISE = 2.5;
 const HOLD = 0.4;
 const FADE_DOWN = 0.1;
 const FADE_UP = 0.5;
@@ -17,8 +19,9 @@ export const decode = (data) => new OfflineAudioContext(2, 1, RATE).decodeAudioD
 export function talkingCurve(mics) {
 	const seconds = Math.max(...mics.map((mic) => mic.duration));
 	const levels = Array.from({ length: Math.ceil(seconds / STEP) }, (_, i) => Math.max(...mics.map((mic) => loudness(mic, i))));
-	const loud = levels.toSorted((a, b) => a - b)[Math.floor(levels.length * 0.95)] ?? 0;
-	const threshold = Math.max(QUIETEST_TALK, loud * TALKING);
+	const sorted = levels.toSorted((a, b) => a - b);
+	const level = (share) => sorted[Math.floor(sorted.length * share)] ?? 0;
+	const threshold = Math.max(QUIETEST_TALK, level(0.95) * TALKING, level(0.1) * ABOVE_NOISE);
 
 	const curve = new AudioBuffer({ length: Math.max(1, Math.ceil(seconds * CURVE_RATE)), sampleRate: CURVE_RATE });
 	const samples = curve.getChannelData(0);

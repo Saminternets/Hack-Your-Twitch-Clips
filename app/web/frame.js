@@ -20,12 +20,15 @@ function fill(box, source, width, height, at = 0.5) {
 	return { x: box.x, y: box.y + (box.h - h) / 2, w: box.w, h };
 }
 
+/** The part of the facecam box that shows, because the box can have any shape. */
+export const facecamPart = (facecam, source) => fill(facecam, source, WIDTH, FACECAM_HEIGHT);
+
 /** Which parts of the picture to stack, from the top. */
 export function pieces({ layout, gameX }, facecam, source) {
 	const whole = { x: 0, y: 0, w: 1, h: 1 };
 	const game = (height) => ({ box: fill(whole, source, WIDTH, height, gameX), height });
 	if (layout !== "facecam" || !facecam) return [game(HEIGHT)];
-	return [{ box: fill(facecam, source, WIDTH, FACECAM_HEIGHT), height: FACECAM_HEIGHT }, game(HEIGHT - FACECAM_HEIGHT)];
+	return [{ box: facecamPart(facecam, source), height: FACECAM_HEIGHT }, game(HEIGHT - FACECAM_HEIGHT)];
 }
 
 export function drawPicture(context, video, stack) {
@@ -44,12 +47,23 @@ const STYLES = {
 };
 const setFont = (context, size) => (context.font = `850 ${size}px "Anybody Wide", "Arial Black", sans-serif`);
 
-function wrap(context, text, width) {
+/** Puts words on lines. Words that are too long for a line are only broken when nothing else is left. */
+function wrap(context, text, width, breakWords = false) {
+	const fits = (part) => context.measureText(part).width <= width;
+	const pieces = (word) => {
+		if (!breakWords || fits(word)) return [word];
+		const parts = [""];
+		for (const letter of word) {
+			if (parts.at(-1) && !fits(parts.at(-1) + letter)) parts.push("");
+			parts[parts.length - 1] += letter;
+		}
+		return parts;
+	};
 	return text.split("\n").flatMap((paragraph) => {
 		const lines = [];
-		for (const word of paragraph.trim().split(/\s+/)) {
+		for (const word of paragraph.trim().split(/\s+/).flatMap(pieces)) {
 			const longer = lines.length ? `${lines.at(-1)} ${word}` : word;
-			if (lines.length && context.measureText(longer).width <= width) lines[lines.length - 1] = longer;
+			if (lines.length && fits(longer)) lines[lines.length - 1] = longer;
 			else lines.push(word);
 		}
 		return lines;
@@ -66,7 +80,7 @@ export function placeTitle(context, { title, style, x, y }) {
 	for (; ; size -= 4) {
 		setFont(context, size);
 		const room = CLEAR.right - CLEAR.left - 2 * side * size;
-		lines = wrap(context, title.trim(), room);
+		lines = wrap(context, title.trim(), room, size <= SMALLEST);
 		widest = Math.max(...lines.map((text) => context.measureText(text).width));
 		if (size <= SMALLEST || (lines.length <= wanted && widest <= room)) {
 			// Make the lines about equally long, without adding any.
