@@ -1,11 +1,14 @@
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
-import { cleanCache, duration, FfmpegMissing, peaks, preview, previewFile, saveClip, thumbnail } from "./media.ts";
-import { addClip, BadRequest, type Clip, listIds, load, readSettings, readTimes, recordSaved, saveDecision, savePath, saveSettings } from "./recordings.ts";
+import { cleanCache, duration, FfmpegMissing, hasVideo, peaks, preview, previewFile, saveClip, thumbnail } from "./media.ts";
+import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordSaved, saveDecision, savePath, saveSettings } from "./recordings.ts";
 
-const PORT = Number(process.env.PORT) || 4710;
-const HOSTS = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
+const FIRST_PORT = Number(process.env.PORT) || 4710;
+const PORTS_TO_TRY = 10;
+/** The addresses this server answers to, set once it is listening. */
+let hosts: string[] = [];
 /** Seconds of video on each side of a clip, so its ends can be dragged outwards. The page uses the same number. */
 const MARGIN = 30;
 const MAX_PREVIEW = 900;
@@ -20,18 +23,22 @@ const TYPES: Record<string, string> = {
 
 class NotFound extends Error {}
 
-/** Serves the review page from a folder and returns its address. */
-export async function startServer(webFolder: string, log: (message: string) => void): Promise<string> {
-	const server = createServer((req, res) => void handle(req, res, webFolder));
-	await new Promise<void>((done) => {
-		server.on("error", (error) => {
-			log(`The review page could not start: ${error.message}`);
-			done();
-		});
-		server.listen(PORT, "127.0.0.1", done);
-	});
+/** Serves the review page from a folder. Returns its address, or null if no port was free. */
+export async function startServer(webFolder: string, log: (message: string) => void): Promise<string | null> {
 	cleanCache();
-	return `http://${HOSTS[0]}`;
+	for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_TO_TRY; port++) {
+		const server = createServer((req, res) => void handle(req, res, webFolder));
+		const problem = await new Promise<Error | null>((done) => {
+			server.once("error", done);
+			server.listen(port, "127.0.0.1", () => done(null));
+		});
+		if (!problem) {
+			hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+			return `http://${hosts[0]}`;
+		}
+		log(`The review page can't use port ${port}: ${problem.message}`);
+	}
+	return null;
 }
 
 /** Makes the first clip's video ahead of time, so it is ready when the page asks for it. */
@@ -47,11 +54,11 @@ export async function prepareFirstClip(id: string): Promise<void> {
 async function handle(req: IncomingMessage, res: ServerResponse, webFolder: string): Promise<void> {
 	try {
 		// Other websites must not be able to read recordings or change clips through the browser.
-		if (!HOSTS.includes(req.headers.host ?? "")) return json(res, 403, { error: "Open the page from this computer." });
-		if (req.method !== "GET" && !HOSTS.some((host) => req.headers.origin === `http://${host}`)) {
+		if (!hosts.includes(req.headers.host ?? "")) return json(res, 403, { error: "Open the page from this computer." });
+		if (req.method !== "GET" && !hosts.some((host) => req.headers.origin === `http://${host}`)) {
 			return json(res, 403, { error: "Changes have to come from the review page." });
 		}
-		await route(req, res, new URL(req.url ?? "/", `http://${HOSTS[0]}`), webFolder);
+		await route(req, res, new URL(req.url ?? "/", `http://${hosts[0]}`), webFolder);
 	} catch (error) {
 		if (res.headersSent) return void res.destroy();
 		const status = error instanceof BadRequest || error instanceof RangeError ? 400 : error instanceof NotFound ? 404 : 500;
@@ -85,7 +92,10 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		const part = recording.parts[Number(item)];
 		if (!part) throw new NotFound("Not found");
 		if (req.method === "PUT") {
-			savePath(id, Number(item), await body(req));
+			const path = readPath(await body(req));
+			if (!isFile(path)) throw new BadRequest("There is no file at that path.");
+			if (!(await hasVideo(path))) throw new BadRequest("That file isn't a video the clipper can read.");
+			savePath(id, Number(item), path);
 			return json(res, 200, await details(id));
 		}
 		if (req.method === "POST" && action === "clips") {
@@ -102,11 +112,13 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		return json(res, 200, findClip(id, item));
 	}
 	if (req.method === "POST" && action === "save") {
-		const times = readTimes(await body(req));
+		const input = await body(req);
+		const times = readTimes(input);
+		const before = clip;
 		const name = clipName(recording.startedAt, clip, recording.parts[clip.part]!.startsAt);
 		const source = sourceOf(recording.parts[clip.part]!);
 		const file = await saveClip(source, times.start, times.end, readSettings().clipFolder, name);
-		recordSaved(id, item, times, file);
+		recordSaved(id, item, input, before, file);
 		return json(res, 200, findClip(id, item));
 	}
 	throw new NotFound("Not found");
@@ -152,7 +164,13 @@ function summary(id: string) {
 async function details(id: string) {
 	const recording = load(id)!;
 	const lengths = await Promise.all(recording.parts.map((p) => (p.found ? duration(p.path!) : null)));
-	return { ...recording, parts: recording.parts.map((part, i) => ({ ...part, length: lengths[i] })) };
+	const parts = recording.parts.map((part, i) => ({ ...part, length: lengths[i] }));
+	// A press near the end leaves less than the usual time after it.
+	const clips = recording.clips.map((clip) => {
+		const length = lengths[clip.part];
+		return length && clip.start < length ? { ...clip, end: Math.min(clip.end, length) } : clip;
+	});
+	return { ...recording, clips, parts };
 }
 
 function number(url: URL, name: string): number | null {
@@ -198,5 +216,6 @@ function sendFile(req: IncomingMessage, res: ServerResponse, file: string): void
 		"content-length": Math.max(0, end - start + 1),
 		...(range && { "content-range": `bytes ${start}-${end}/${stats.size}` }),
 	});
-	createReadStream(file, { start, end: Math.max(start, end) }).on("error", () => res.destroy()).pipe(res);
+	// pipeline also closes the file when the browser drops the request, as it does when seeking.
+	pipeline(createReadStream(file, { start, end: Math.max(start, end) }), res, () => {});
 }

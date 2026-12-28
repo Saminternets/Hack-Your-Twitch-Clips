@@ -303,3 +303,21 @@ test("ending a recording opens it in the review page", async () => {
 	assert.equal(recording.finished, true);
 	assert.deepEqual(recording.clips.map((c) => c.labels), [["Funny"]]);
 });
+
+test("a failed press right after a good one shows the problem", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	await plugin.press("funny");
+	obs.paused = true;
+	const from = plugin.sent.length;
+	const pressed = Date.now();
+	assert.equal((await plugin.press("funny")).title, "Paused");
+	// The key still shows the saved face, which would hide the problem until both were cleared.
+	const isFace = (state) => (m) => m.event === "setState" && m.payload.state === state;
+	await until(() => plugin.sent.slice(from).some(isFace(0)), "the key to switch");
+	const messages = plugin.sent.slice(from);
+	const cleared = messages.findIndex((m) => m.event === "setImage" && !m.payload.image);
+	assert.ok(cleared === -1 || messages.findIndex(isFace(0)) < cleared);
+	assert.ok(Date.now() - pressed < 1000, "The problem should show at once");
+});

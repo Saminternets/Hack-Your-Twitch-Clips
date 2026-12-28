@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { defaultDirectory, type Entry } from "../src/markers.ts";
@@ -20,6 +20,8 @@ type Decision = {
 	file?: string;
 	/** Set on clips the person added where there was no press. */
 	part?: number;
+	/** The last press this was decided about. Later ones become clips of their own. */
+	lastLine?: number;
 };
 type Review = { paths: Record<string, string>; clips: Record<string, Decision> };
 type Settings = { clipFolder: string; openWhenFinished: boolean };
@@ -36,6 +38,8 @@ export type Clip = {
 	end: number;
 	status: Status;
 	file?: string;
+	/** Line of the newest press in the marker file. */
+	lastLine?: number;
 };
 export type Recording = { id: string; startedAt: string; finished: boolean; parts: Part[]; clips: Clip[] };
 
@@ -67,7 +71,7 @@ export function load(id: string): Recording | null {
 	parts.at(-1)!.path ??= stop?.path ?? null;
 
 	const starts = parts.map((part) => part.startsAt);
-	const pressed = groupClips(entries, starts).map((clip): Clip => {
+	const pressed = groupClips(entries, starts, review.clips).map((clip): Clip => {
 		const { label, ...decision } = review.clips[clip.id] ?? {};
 		return { ...clip, ...decision, labels: label ? [label] : clip.labels };
 	});
@@ -83,13 +87,13 @@ export function load(id: string): Recording | null {
 		clips,
 		parts: parts.map(({ path, startsAt }, index) => {
 			const chosen = review.paths[index] ?? path;
-			return { path: chosen, found: chosen !== null && existsSync(chosen), startsAt };
+			return { path: chosen, found: chosen !== null && isFile(chosen), startsAt };
 		}),
 	};
 }
 
 /** Turns presses into rough clips, joining the ones that overlap. */
-export function groupClips(entries: Entry[], partStarts: number[]): Clip[] {
+export function groupClips(entries: Entry[], partStarts: number[], decided: Record<string, { lastLine?: number }> = {}): Clip[] {
 	const clips: Clip[] = [];
 	const marks = entries
 		.flatMap((entry, line) => (entry.type === "mark" ? [{ line, label: entry.label, at: entry.ms / 1000 }] : []))
@@ -103,13 +107,15 @@ export function groupClips(entries: Entry[], partStarts: number[]): Clip[] {
 		const end = press + after;
 
 		const last = clips.at(-1);
-		if (last && last.part === part && start <= last.end && end - Math.min(start, last.start) <= MAX_MERGED) {
+		const isOpen = last && line <= (decided[last.id]?.lastLine ?? Infinity);
+		if (last && isOpen && last.part === part && start <= last.end && end - Math.min(start, last.start) <= MAX_MERGED) {
 			last.start = Math.min(last.start, start);
 			last.end = Math.max(last.end, end);
 			last.presses.push(press);
+			last.lastLine = line;
 			if (!last.labels.includes(label)) last.labels.push(label);
 		} else {
-			clips.push({ id: String(line), part, labels: [label], presses: [press], start, end, status: "new" });
+			clips.push({ id: String(line), part, labels: [label], presses: [press], start, end, status: "new", lastLine: line });
 		}
 	}
 	return clips;
@@ -122,7 +128,7 @@ export function saveDecision(id: string, clip: string, input: unknown): void {
 	const label = readLabel(input);
 	if (status !== "new" && status !== "saved" && status !== "skipped") throw new BadRequest("Unknown clip status.");
 	const review = readReview(id);
-	review.clips[clip] = { ...review.clips[clip], ...times, status, ...(label && { label }) };
+	review.clips[clip] = { ...review.clips[clip], ...times, ...readLastLine(input), status, ...(label && { label }) };
 	writeReview(id, review);
 }
 
@@ -137,10 +143,18 @@ export function addClip(id: string, part: number, input: unknown): string {
 	return clip;
 }
 
-export function recordSaved(id: string, clip: string, times: { start: number; end: number }, file: string): void {
+/** Notes that a clip was saved. Changes made to it while it was saving stay, and it then isn't marked as saved. */
+export function recordSaved(id: string, clip: string, input: unknown, before: Clip, file: string): void {
 	const review = readReview(id);
-	review.clips[clip] = { ...review.clips[clip], ...times, status: "saved", file };
+	const stored = review.clips[clip];
+	const changed = stored && (stored.start !== before.start || stored.end !== before.end || stored.status !== before.status);
+	review.clips[clip] = changed ? { ...stored, file } : { ...stored, ...readTimes(input), ...readLastLine(input), status: "saved", file };
 	writeReview(id, review);
+}
+
+function readLastLine(input: unknown): { lastLine?: number } {
+	const { lastLine } = (input ?? {}) as Record<string, unknown>;
+	return Number.isInteger(lastLine) ? { lastLine: lastLine as number } : {};
 }
 
 export function readTimes(input: unknown): { start: number; end: number } {
@@ -157,13 +171,13 @@ function readLabel(input: unknown): string | undefined {
 	return label;
 }
 
-export function savePath(id: string, part: number, input: unknown): void {
-	const path = readPath(input);
-	if (!existsSync(path)) throw new BadRequest("There is no file at that path.");
+export function savePath(id: string, part: number, path: string): void {
 	const review = readReview(id);
 	review.paths[part] = path;
 	writeReview(id, review);
 }
+
+export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 export function readSettings(): Settings {
 	const defaults = { clipFolder: join(homedir(), "Videos", "Stream clips"), openWhenFinished: true };
@@ -183,7 +197,7 @@ export function saveSettings(input: unknown): void {
 	writeJson(settingsFile, { clipFolder, openWhenFinished: openWhenFinished === true });
 }
 
-function readPath(input: unknown): string {
+export function readPath(input: unknown): string {
 	// Windows puts quotes around a path when you use "Copy as path".
 	const path = String((input as { path?: unknown } | null)?.path ?? "").trim().replace(/^"(.*)"$/, "$1");
 	if (!isAbsolute(path)) throw new BadRequest("Paste the full path, starting with the drive.");

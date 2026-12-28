@@ -54,6 +54,7 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 		} else {
 			await action.setTitle(result ? PROBLEMS[result.reason] : "Error", { state: READY });
 			await action.setImage(NOT_SAVED_IMAGE, { state: READY });
+			await action.setState(READY); // The key may still show the last press that worked.
 		}
 		const flipBack = () => {
 			void action.setState(READY);

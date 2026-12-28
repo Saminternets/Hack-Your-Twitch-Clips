@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,8 @@ const CACHE_BYTES = 5e9;
 /** Previews this new may still be open in the page. */
 const IN_USE_MS = 10 * 60_000;
 const MAX_JOBS = 2;
+/** A file changed this recently may still be recording, and reading all of it would slow the stream. */
+const RECORDING_MS = 30_000;
 const PEAKS_PER_SECOND = 10;
 const SAMPLE_RATE = 8000;
 
@@ -57,6 +59,13 @@ async function ffmpeg(args: string[], urgent = false): Promise<{ stdout: Buffer;
 	}
 }
 
+/** Marks a file as in use, so cleaning up leaves it alone. */
+function touch(file: string): string {
+	const now = new Date();
+	utimesSync(file, now, now);
+	return file;
+}
+
 const jobs = new Map<string, Promise<string>>();
 
 /** Makes a file once and keeps it, even when it is asked for twice at the same time. */
@@ -64,7 +73,7 @@ function cached(source: string, settings: string, extension: string, args: strin
 	const { size, mtimeMs } = statSync(source);
 	const key = createHash("sha256").update([source, size, mtimeMs, settings].join("\0")).digest("hex").slice(0, 32);
 	const file = join(CACHE, `${key}.${extension}`);
-	if (existsSync(file)) return Promise.resolve(file);
+	if (existsSync(file)) return Promise.resolve(touch(file));
 	let job = jobs.get(key);
 	if (!job) {
 		job = (async () => {
@@ -107,7 +116,7 @@ export async function preview(source: string, start: number, end: number, urgent
 /** The file for a preview the page was told about. */
 export function previewFile(name: string): string | null {
 	const file = join(CACHE, name);
-	return /^[0-9a-f]{32}\.mp4$/.test(name) && existsSync(file) ? file : null;
+	return /^[0-9a-f]{32}\.mp4$/.test(name) && existsSync(file) ? touch(file) : null;
 }
 
 async function keyframeBefore(source: string, seconds: number): Promise<number> {
@@ -123,6 +132,8 @@ async function keyframeBefore(source: string, seconds: number): Promise<number> 
 
 /** Cuts a full-quality clip exactly at the chosen times, with every audio track kept separate. */
 export async function saveClip(source: string, start: number, end: number, folder: string, name: string): Promise<string> {
+	const { length } = await inspect(source);
+	if (length !== null && start >= length) throw new RangeError("That is past the end of the video.");
 	mkdirSync(folder, { recursive: true });
 	const partial = join(folder, `${name}.${randomUUID().slice(0, 8)}.partial.mp4`);
 	try {
@@ -132,7 +143,8 @@ export async function saveClip(source: string, start: number, end: number, folde
 			"-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
 			"-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partial,
 		], true);
-		if (code !== 0) throw new Error(`The clip could not be saved. ${stderr.trim().split("\n").at(-1) ?? ""}`);
+		if (code !== 0) throw new Error(`ffmpeg could not cut the clip. ${stderr.trim().split("\n").at(-1) ?? ""}`);
+		if (!(await inspect(partial)).length) throw new Error("There is no video at those times.");
 		let file = join(folder, `${name}.mp4`);
 		for (let copy = 2; existsSync(file); copy++) file = join(folder, `${name} (${copy}).mp4`);
 		renameSync(partial, file);
@@ -160,10 +172,19 @@ export async function peaks(file: string): Promise<number[]> {
 	return result;
 }
 
-type Info = { length: number | null; startsAt: number; playable: boolean; playableSound: boolean };
+type Info = { hasVideo: boolean; length: number | null; startsAt: number; playable: boolean; playableSound: boolean };
 const inspected = new Map<string, Info>();
 
-/** Reads the length and format. A recording that was cut off may not say how long it is. */
+const seconds = ([, hours, minutes, rest]: string[]): number => Number(hours) * 3600 + Number(minutes) * 60 + Number(rest);
+
+/** Finds the length of a recording that was cut off by reading it to the end, which can take a while. */
+async function measure(source: string): Promise<number | null> {
+	const { stderr } = await ffmpeg(["-i", source, "-map", "0:v:0", "-c", "copy", "-f", "null", "-"], true);
+	const last = [...stderr.matchAll(/time=(\d+):(\d+):([\d.]+)/g)].at(-1);
+	return last ? seconds(last) : null;
+}
+
+/** Reads the length and format. The length is null while OBS is still writing the file. */
 async function inspect(source: string): Promise<Info> {
 	const { size, mtimeMs } = statSync(source);
 	const key = [source, size, mtimeMs].join("\0");
@@ -171,8 +192,11 @@ async function inspect(source: string): Promise<Info> {
 	if (!info) {
 		const { stderr } = await ffmpeg(["-i", source], true);
 		const length = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
+		const hasVideo = /Video: /.test(stderr);
+		const stillRecording = Date.now() - mtimeMs < RECORDING_MS;
 		info = {
-			length: length && Number(length[1]) * 3600 + Number(length[2]) * 60 + Number(length[3]),
+			hasVideo,
+			length: length ? seconds(length) : hasVideo && !stillRecording ? await measure(source) : null,
 			startsAt: Number(/Duration:.*start: (-?[\d.]+)/.exec(stderr)?.[1] ?? 0),
 			playable: /Video: (h264|av1|vp9)\b[^\n]*\byuv(j)?420p\b/.test(stderr),
 			playableSound: /Audio: (aac|opus|mp3)\b/.test(stderr),
@@ -181,5 +205,7 @@ async function inspect(source: string): Promise<Info> {
 	}
 	return info;
 }
+
+export const hasVideo = async (source: string): Promise<boolean> => (await inspect(source)).hasVideo;
 
 export const duration = async (source: string): Promise<number | null> => (await inspect(source)).length;

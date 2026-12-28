@@ -25,6 +25,7 @@
 		</header>
 
 		<div id="problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
+		<div id="save-problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
 
 		<main id="list" hidden></main>
 
@@ -83,7 +84,7 @@
 				<label class="sc-check"><input type="checkbox" id="open-when-finished" /> Open this page when a recording ends</label>
 				<p id="settings-problem" role="alert"></p>
 				<div class="buttons">
-					<button class="sc-btn" value="cancel" formnovalidate>Cancel</button>
+					<button class="sc-btn" type="button" id="cancel-settings">Cancel</button>
 					<button class="sc-btn sc-btn-main" id="save-settings" type="submit">Save settings</button>
 				</div>
 			</form>

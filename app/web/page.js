@@ -3,16 +3,23 @@ const MARGIN = 30;
 const SHAPES = { Funny: "funny", "Big play": "play", Story: "story" };
 const LABELS = ["Funny", "Big play", "Story", "Mark"];
 const SHORT_LIMIT = 180;
+/** A second S or X this soon after a clip appears was meant for the clip before it. */
+const DOUBLE_PRESS_MS = 500;
+const SLOW_LOAD_MS = 4000;
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
 
 let recording = null;
 let clip = null;
-/** The stretch of recording that is loaded: which file, from and to in seconds, and its waveform. */
+/** The stretch of recording that can be played now: which file, from and to in seconds, and its waveform. */
 let view = null;
+/** The stretch being loaded, if any. */
+let loading = null;
+let readyAt = 0;
 let stopAtEnd = false;
 let loadCount = 0;
+let openCount = 0;
 
 // Small helpers
 
@@ -49,15 +56,17 @@ async function api(path, method = "GET", data) {
 }
 const at = (...parts) => ["recordings", recording.id, ...parts].map(encodeURIComponent).join("/");
 
-function showProblem(error) {
+function showProblem(error, where = "problem") {
 	const text =
 		error.code === "ffmpeg-missing"
 			? "The clipper needs ffmpeg to read video. Open Terminal, run: winget install Gyan.FFmpeg, then restart Stream Deck."
 			: error.message;
-	$("problem").replaceChildren(element("div", {}, text));
-	$("problem").hidden = false;
+	$(where).replaceChildren(element("div", {}, text));
+	$(where).hidden = false;
 }
-const clearProblem = () => ($("problem").hidden = true);
+// Problems with saving have their own place, so opening the next clip can't hide them.
+const showSaveProblem = (error) => showProblem(error, "save-problem");
+const clearProblem = (where = "problem") => ($(where).hidden = true);
 
 // Where things are in the whole recording, which can be more than one file
 
@@ -73,9 +82,11 @@ const clipPosition = (c) => startOf(c.part) + (c.presses[0] ?? c.start);
 // Recording list
 
 async function showList() {
-	recording = clip = view = null;
-	video.removeAttribute("src");
+	const opening = ++openCount;
+	closeVideo();
+	recording = clip = null;
 	const recordings = await api("recordings");
+	if (opening !== openCount) return;
 	$("title").textContent = "Your recordings";
 	$("progress").textContent = "";
 	$("all").hidden = $("review").hidden = true;
@@ -98,7 +109,14 @@ const recordingName = (startedAt) =>
 // Review
 
 async function showRecording(id) {
-	recording = await api(`recordings/${encodeURIComponent(id)}`);
+	const opening = ++openCount;
+	closeVideo();
+	recording = clip = null;
+	$("list").hidden = $("review").hidden = true;
+	$("title").textContent = "Opening the recording";
+	const opened = await api(`recordings/${encodeURIComponent(id)}`);
+	if (opening !== openCount) return;
+	recording = opened;
 	$("title").textContent = recordingName(recording.startedAt);
 	$("all").hidden = $("review").hidden = false;
 	$("list").hidden = true;
@@ -108,6 +126,7 @@ async function showRecording(id) {
 }
 
 function draw() {
+	if (!recording) return;
 	const done = (status) => recording.clips.filter((c) => c.status === status).length;
 	$("progress").textContent = `${done("saved")} saved, ${done("skipped")} skipped, ${done("new")} to go`;
 	const total = totalLength();
@@ -153,9 +172,10 @@ function draw() {
 	);
 	$("clips").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
 
-	const labels = [...new Set([...(clip?.labels ?? []), ...LABELS])];
+	const joined = clip?.labels.join(", ");
+	const labels = [...new Set([...(joined ? [joined] : []), ...LABELS])];
 	$("label").replaceChildren(...labels.map((label) => element("option", { textContent: label })));
-	$("label").value = clip?.labels[0] ?? "Mark";
+	$("label").value = joined ?? "Mark";
 	$("skip").disabled = !clip?.id;
 	$("skip").firstChild.data = clip?.status === "skipped" ? "Bring back " : "Skip ";
 	$("save").firstChild.data = clip?.status === "saved" ? "Save again " : "Save clip ";
@@ -165,9 +185,15 @@ function draw() {
 }
 
 function drawTrim() {
-	if (!view || !clip) return;
+	if (!clip) return;
+	const offset = startOf(clip.part);
+	const length = Math.round(clip.end - clip.start);
+	$("start").textContent = time(offset + clip.start);
+	$("end").textContent = time(offset + clip.end);
+	$("length").textContent = length > SHORT_LIMIT ? `${length} seconds, over the 3 minute limit for Shorts` : count(length, "second");
+	if (!view) return;
+
 	const percent = (seconds) => `${clamp(((seconds - view.from) / (view.to - view.from)) * 100, 0, 100)}%`;
-	const offset = startOf(view.part);
 	const width = view.peaks.length || 1;
 	const wave = $("wave");
 	wave.setAttribute("viewBox", `0 0 ${width} 100`);
@@ -190,7 +216,6 @@ function drawTrim() {
 		handle.setAttribute("aria-valuemax", String(offset + view.to));
 		handle.setAttribute("aria-valuenow", String(offset + clip[edge]));
 		handle.setAttribute("aria-valuetext", time(offset + clip[edge]));
-		$(edge).textContent = time(offset + clip[edge]);
 	}
 	$("presses").replaceChildren(
 		...clip.presses.filter((press) => press >= view.from && press <= view.to).map((press) => {
@@ -199,8 +224,6 @@ function drawTrim() {
 			return line;
 		}),
 	);
-	const length = Math.round(clip.end - clip.start);
-	$("length").textContent = length > SHORT_LIMIT ? `${length} seconds, over the 3 minute limit for Shorts` : count(length, "second");
 }
 
 function drawPlayhead() {
@@ -212,38 +235,62 @@ function drawPlayhead() {
 	if (here) here.style.left = `${clamp(((startOf(view.part) + seconds) / totalLength()) * 100, 0, 100)}%`;
 }
 
+/** Stops the video and lets go of it, so nothing can be edited against the wrong footage. */
+function closeVideo() {
+	loadCount++;
+	view = loading = null;
+	video.pause();
+	video.removeAttribute("src");
+	video.load();
+}
+
 /** Loads a stretch of the recording and goes to a time in it. */
 async function loadStretch(part, from, to, goTo) {
-	const load = ++loadCount;
-	video.pause();
+	closeVideo();
+	const load = loadCount;
+	if (!recording.parts[part].found) return askForFile(part);
+	loading = { part, from, to };
+	$("loading").textContent = "Loading this part of the recording";
 	$("loading").hidden = false;
+	const slow = setTimeout(() => {
+		if (load === loadCount) $("loading").textContent = "Still loading. Some recording formats have to be converted first.";
+	}, SLOW_LOAD_MS);
 	try {
-		if (!recording.parts[part].found) return askForFile(part);
 		const result = await api(`${at("parts", part, "preview")}?from=${from}&to=${to}`);
 		if (load !== loadCount) return; // Something else was opened in the meantime.
-		clearProblem();
-		view = { ...result, part };
 		video.src = result.video;
 		await new Promise((ready, failed) => {
 			video.onloadedmetadata = ready;
 			video.onerror = () => failed(new Error("This part of the recording can't be played."));
 		});
 		if (load !== loadCount) return;
+		clearProblem();
+		view = { ...result, part };
+		loading = null;
+		readyAt = performance.now();
 		video.currentTime = clamp(goTo - view.from, 0, view.to - view.from);
 		$("loading").hidden = true;
 		drawTrim();
 		drawPlayhead();
 	} catch (error) {
-		if (load === loadCount) showProblem(error);
+		if (load !== loadCount) return;
+		loading = null;
+		$("loading").textContent = "This part of the recording could not be loaded";
+		showProblem(error);
+	} finally {
+		clearTimeout(slow);
 	}
 }
 
 async function openClip(next) {
 	clip = next;
 	stopAtEnd = true;
+	const { part, start, end } = clip;
+	const loaded = loadStretch(part, start - MARGIN, end + MARGIN, start);
 	draw();
-	await loadStretch(clip.part, clip.start - MARGIN, clip.end + MARGIN, clip.start);
-	const following = recording?.clips[recording.clips.indexOf(clip) + 1];
+	await loaded;
+	if (clip !== next || !view) return;
+	const following = recording.clips[recording.clips.indexOf(clip) + 1];
 	if (following && recording.parts[following.part].found) {
 		// Get the next clip ready while this one is being watched.
 		api(`${at("parts", following.part, "preview")}?from=${following.start - MARGIN}&to=${following.end + MARGIN}&later`).catch(() => {});
@@ -257,8 +304,9 @@ async function lookAt(position) {
 	const end = Math.min(partLength(part), seconds + 30);
 	clip = { id: null, part, labels: ["Mark"], presses: [], start: Math.max(0, end - 30), end, status: "new" };
 	stopAtEnd = false;
+	const loaded = loadStretch(part, clip.start - MARGIN, clip.end + MARGIN, seconds);
 	draw();
-	await loadStretch(part, clip.start - MARGIN, clip.end + MARGIN, seconds);
+	await loaded;
 }
 
 function askForFile(part) {
@@ -269,7 +317,10 @@ function askForFile(part) {
 	form.onsubmit = async (event) => {
 		event.preventDefault();
 		try {
-			recording = await api(at("parts", part), "PUT", { path: input.value });
+			const updated = await api(at("parts", part), "PUT", { path: input.value });
+			const busy = new Map(recording.clips.filter((c) => c.saving).map((c) => [c.id, c]));
+			recording.parts = updated.parts;
+			recording.clips = updated.clips.map((c) => busy.get(c.id) ?? c);
 			clip = recording.clips.find((c) => c.id === clip.id) ?? clip;
 			clearProblem();
 			draw();
@@ -288,79 +339,92 @@ function askForFile(part) {
 
 // Changing clips
 
-function replaceClip(updated) {
-	const index = recording.clips.findIndex((c) => c.id === updated.id);
-	if (index >= 0) recording.clips[index] = updated;
-	else {
-		recording.clips.push(updated);
-		recording.clips.sort((a, b) => clipPosition(a) - clipPosition(b));
-	}
-	if (clip.id === updated.id) clip = updated;
-}
+let storing = Promise.resolve();
 
-async function store(changes) {
+/** Changes the open clip and stores it. Changes are sent one at a time, so the newest is stored last. */
+function store(changes) {
 	Object.assign(clip, changes);
-	if (!clip.id) return draw();
-	const { id, start, end, status } = clip;
-	try {
-		replaceClip(await api(at("clips", id), "PUT", { start, end, status, ...(changes.labels && { label: changes.labels[0] }) }));
-	} catch (error) {
-		showProblem(error);
-	}
 	draw();
+	if (!clip.id) return;
+	const target = clip;
+	const path = at("clips", target.id);
+	storing = storing.then(async () => {
+		const { start, end, status, lastLine } = target;
+		await api(path, "PUT", { start, end, status, lastLine, ...(changes.labels && { label: changes.labels[0] }) }).catch(showSaveProblem);
+	});
 }
 
 function moveEdge(edge, seconds) {
-	const limit = view ? [view.from, view.to] : [0, Infinity];
-	clip[edge] = edge === "start" ? clamp(seconds, limit[0], clip.end - 1) : clamp(seconds, clip.start + 1, limit[1]);
+	clip[edge] = edge === "start" ? clamp(seconds, view.from, clip.end - 1) : clamp(seconds, clip.start + 1, view.to);
 	drawTrim();
 }
 
-/** Moves an edge, loading more of the recording when it would go past what is loaded. */
-async function nudge(edge, by) {
-	const wanted = clamp(clip[edge] + by, 0, partLength(clip.part));
-	if (wanted < view.from || wanted > view.to) {
-		await loadStretch(clip.part, Math.min(view.from, wanted - MARGIN), Math.max(view.to, wanted + MARGIN), wanted);
-	}
-	moveEdge(edge, wanted);
-	video.currentTime = (edge === "start" ? clip.start : Math.max(clip.start, clip.end - 2)) - view.from;
-	await store({});
+/** Puts an edge at the playhead. If that is past the other edge, the whole clip moves there. */
+function setEdgeHere(edge) {
+	if (!view) return;
+	const here = view.from + video.currentTime;
+	const length = clip.end - clip.start;
+	if (edge === "start" && here > clip.end - 1) clip.end = Math.min(view.to, here + length);
+	if (edge === "end" && here < clip.start + 1) clip.start = Math.max(view.from, here - length);
+	moveEdge(edge, here);
+	store({});
 }
 
-async function skip() {
-	if (!clip?.id) return;
+/** Moves an edge by some seconds, loading more of the recording when it goes past what is loaded. */
+function nudge(edge, by) {
+	const furthest = partLength(clip.part);
+	const wanted = clip[edge] + by;
+	clip[edge] = edge === "start" ? clamp(wanted, 0, clip.end - 1) : clamp(wanted, clip.start + 1, Math.max(furthest, clip.end));
+	store({});
+	const goTo = edge === "start" ? clip.start : Math.max(clip.start, clip.end - 2);
+	const have = view ?? loading;
+	if (!have || clip.start < have.from || clip.end > have.to) {
+		if (view || loading) void loadStretch(clip.part, clip.start - MARGIN, clip.end + MARGIN, goTo);
+	} else if (view) video.currentTime = goTo - view.from;
+}
+
+/** Whether S or X is meant for this clip: it can be seen, and has been for a moment. */
+const isShown = () => !loading && performance.now() - readyAt > DOUBLE_PRESS_MS;
+
+function skip() {
+	if (!clip?.id || clip.saving || !isShown()) return;
 	const bringBack = clip.status === "skipped";
-	await store({ status: bringBack ? "new" : "skipped" });
-	if (!bringBack) await openNext();
+	store({ status: bringBack ? "new" : "skipped" });
+	if (!bringBack) void openNext();
 }
 
 /** Saves the clip while the next one opens, so there is nothing to wait for. */
 async function save() {
-	if (!clip || clip.saving) return;
+	if (!clip || clip.saving || !view || !isShown()) return;
 	const saving = clip;
 	const saveTo = recording;
-	const { start, end, labels } = saving;
+	const { start, end, labels, part, lastLine } = saving;
+	const name = `${labels.join(", ")} at ${time(clipPosition(saving))}`;
 	saving.saving = true;
 	draw();
 	$("saved-to").textContent = "Saving the clip";
 	try {
 		if (!saving.id) {
-			const added = await api(at("parts", saving.part, "clips"), "POST", { start, end, label: labels[0] });
+			const added = await api(at("parts", part, "clips"), "POST", { start, end, label: labels[0] });
 			saving.id = added.id;
-			replaceClip(saving);
+			saveTo.clips.push(saving);
+			if (recording === saveTo) recording.clips.sort((a, b) => clipPosition(a) - clipPosition(b));
 		}
-		const finished = api(at("clips", saving.id, "save"), "POST", { start, end });
+		const path = ["recordings", saveTo.id, "clips", saving.id, "save"].map(encodeURIComponent).join("/");
 		if (clip === saving) void openNext();
-		const saved = await finished;
-		if (recording !== saveTo) return;
-		replaceClip(saved);
-		draw();
-		$("saved-to").textContent = `Saved as ${saved.file}`;
+		await storing;
+		const { file } = await api(path, "POST", { start, end, lastLine });
+		saving.file = file;
+		// If the clip was changed while it was saving, it still has to be saved again.
+		if (saving.start === start && saving.end === end) saving.status = "saved";
+		if (recording === saveTo) $("saved-to").textContent = `Saved as ${file}`;
+		clearProblem("save-problem");
 	} catch (error) {
+		if (recording === saveTo) $("saved-to").textContent = "";
+		showSaveProblem(new Error(`${name} was not saved. ${error.message}`));
+	} finally {
 		saving.saving = false;
 		if (recording === saveTo) draw();
-		$("saved-to").textContent = "";
-		showProblem(error);
 	}
 }
 
@@ -385,8 +449,9 @@ video.addEventListener("ended", async () => {
 	// While looking around, carry on into the next part of the recording.
 	if (stopAtEnd || !view || view.to >= partLength(view.part) - 1) return;
 	const from = view.to;
+	const looking = clip;
 	await loadStretch(view.part, from - 5, from + 90, from);
-	await video.play();
+	if (view && clip === looking) await video.play();
 });
 (function follow() {
 	if (view && !video.paused) {
@@ -417,14 +482,14 @@ for (const edge of ["start", "end"]) {
 		handle.addEventListener("pointermove", move);
 		handle.addEventListener("lostpointercapture", () => {
 			handle.removeEventListener("pointermove", move);
-			void store({});
+			store({});
 		}, { once: true });
 	});
 	handle.addEventListener("keydown", (event) => {
 		const by = { ArrowLeft: -0.5, ArrowRight: 0.5 }[event.key];
 		if (!by) return;
 		event.preventDefault();
-		void nudge(edge, by * (event.shiftKey ? 10 : 1));
+		nudge(edge, by * (event.shiftKey ? 10 : 1));
 	});
 }
 $("track").addEventListener("pointerdown", (event) => {
@@ -436,12 +501,15 @@ $("strip").addEventListener("click", (event) => {
 	void lookAt(clamp((event.clientX - box.left) / box.width, 0, 0.999) * totalLength());
 });
 for (const button of document.querySelectorAll("[data-move]")) {
-	button.onclick = () => view && nudge(button.dataset.move, Number(button.dataset.by));
+	button.onclick = () => clip && nudge(button.dataset.move, Number(button.dataset.by));
 }
 $("play").onclick = togglePlay;
 $("skip").onclick = skip;
 $("save").onclick = save;
-$("label").onchange = (event) => store({ labels: [event.target.value] });
+$("label").onchange = (event) => {
+	store({ labels: [event.target.value] });
+	event.target.blur(); // Otherwise the next key would pick another label, not save the clip.
+};
 
 document.addEventListener("keydown", (event) => {
 	if (!clip || isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -449,17 +517,12 @@ document.addEventListener("keydown", (event) => {
 		const next = recording.clips[recording.clips.indexOf(clip) + by];
 		if (next) void openClip(next);
 	};
-	const setHere = (edge) => {
-		if (!view) return;
-		moveEdge(edge, view.from + video.currentTime);
-		void store({});
-	};
 	const actions = {
 		" ": togglePlay,
 		s: save,
 		x: skip,
-		i: () => setHere("start"),
-		o: () => setHere("end"),
+		i: () => setEdgeHere("start"),
+		o: () => setEdgeHere("end"),
 		ArrowUp: () => step(-1),
 		ArrowDown: () => step(1),
 	};
@@ -482,6 +545,7 @@ $("settings-button").onclick = async () => {
 		showProblem(error);
 	}
 };
+$("cancel-settings").onclick = () => $("settings").close();
 $("save-settings").onclick = async (event) => {
 	event.preventDefault();
 	try {
@@ -496,6 +560,7 @@ $("save-settings").onclick = async (event) => {
 
 async function open() {
 	clearProblem();
+	clearProblem("save-problem");
 	let id = decodeURIComponent(location.hash.slice(1));
 	try {
 		if (id === "latest") {

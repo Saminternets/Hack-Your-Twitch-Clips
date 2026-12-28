@@ -47,13 +47,14 @@ Each recording gets one file in `stream-clipper\markers` in your Windows user fo
 
 ## Work on it
 
-Use Node.js 24 or later. The tests need ffmpeg.
+Use Node.js 24 or later. The tests need ffmpeg. The review page is tested in Chrome with [Puppeteer](https://pptr.dev), which downloads its own copy of Chrome during `npm install`.
 
 ```sh
 npm install
-npm test       # type check, build, and end-to-end tests
-npm run review # runs the review page without Stream Deck
-npm run pack   # makes the installer in dist/
+npm test           # type check, build, and all tests
+npm run test:page  # only the review page, in Chrome
+npm run review     # runs the review page without Stream Deck
+npm run pack       # makes the installer in dist/
 ```
 
 ## License

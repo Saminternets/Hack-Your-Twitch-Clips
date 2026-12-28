@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import streamDeck, { SingletonAction } from "@elgato/streamdeck";
+import streamDeck, { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
 import { readSettings } from "../app/recordings.ts";
 import { prepareFirstClip, startServer } from "../app/server.ts";
 import { MarkAction } from "./mark-action.ts";
@@ -17,7 +17,7 @@ const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log
 
 /** Opens a finished recording ready to edit. Its video starts loading while the browser does. */
 const review = async (id: string) => {
-	if (!readSettings().openWhenFinished) return;
+	if (!reviewPage || !readSettings().openWhenFinished) return;
 	void prepareFirstClip(id).catch(() => {}); // The page shows the reason if this fails.
 	await streamDeck.system.openUrl(`${reviewPage}/#${id}`);
 };
@@ -25,7 +25,8 @@ const review = async (id: string) => {
 /** A key that opens the latest recording. */
 class ReviewAction extends SingletonAction {
 	override readonly manifestId = `${PLUGIN}.review`;
-	override onKeyDown = () => streamDeck.system.openUrl(`${reviewPage}/#latest`);
+	override onKeyDown = (ev: KeyDownEvent) =>
+		reviewPage ? streamDeck.system.openUrl(`${reviewPage}/#latest`) : ev.action.showAlert();
 }
 
 const recorder = new Recorder(new MarkerStore(), log, review);

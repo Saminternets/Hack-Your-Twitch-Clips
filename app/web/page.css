@@ -4,7 +4,7 @@ body { min-height: 100vh; margin: 0; padding: var(--space-8); }
 header { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-6); }
 header h1 { flex: 1; }
 a.sc-btn { text-decoration: none; }
-#problem { margin-bottom: var(--space-6); }
+#problem, #save-problem { margin-bottom: var(--space-6); }
 #problem form { display: flex; gap: var(--space-3); margin-top: var(--space-3); }
 #problem > div { flex: 1; }
 

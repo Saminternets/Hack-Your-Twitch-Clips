@@ -1,6 +1,6 @@
 # Feature list
 
-The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 21 findings from a simulated stream.
+The goal is to get from a finished stream to good YouTube Shorts and Reels with as little work as possible. "Sim" numbers refer to the 27 findings from simulated streams.
 
 ## Step 1: Stream Deck buttons
 
@@ -30,7 +30,14 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Save only when asked, as a separate file in a chosen folder, while the next moment opens
 - [x] Cut exactly at the chosen times and keep every audio track separate (sim 7, 11)
 - [x] Skip and relabel (sim 10)
-- [x] Work with recordings that were split, moved or cut off by a crash (sim 17, 18)
+- [x] Work with recordings that were split, moved or cut off by a crash, up to their last second (sim 17, 18, 24)
+- [x] Never save or skip a clip before it is showing (sim 22)
+- [x] Keep the keyboard shortcuts working after choosing a label (sim 23)
+- [x] End clips where the recording ends (sim 26)
+- [x] Count every click on the 5-second buttons, also while footage loads (sim 27)
+- [x] Keep a failed save on screen, with the clip's name
+- [ ] Open HEVC recordings faster. The page now says when it is converting, but the first moment can take about 20 seconds (sim 25)
+- [ ] Change one label of a joined clip without replacing the others
 - [ ] Change how much time each label adds from the settings
 
 ## Step 3: Vertical editor and export
