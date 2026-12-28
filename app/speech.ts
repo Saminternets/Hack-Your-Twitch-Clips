@@ -24,6 +24,8 @@ const STEP = RATE / 50;
 const QUIETEST_SPEECH = 0.004;
 /** Compared to the loud parts of the track. */
 const SPEECH = 0.1;
+/** Speech stands out this much from the steady hiss of a mic. */
+const ABOVE_NOISE = 2.5;
 /** Seconds of quiet that end a stretch, seconds kept around one, and seconds of silence put between two. */
 const PAUSE = 0.6;
 const AROUND = 0.2;
@@ -73,10 +75,10 @@ function getModel(): Promise<void> {
 }
 
 /** Writes down what is said on one audio track, word by word. Times are in seconds into the recording. */
-export async function listen(source: string, track: number, from: number, to: number): Promise<Word[]> {
+export async function listen(source: string, track: number, isMic: boolean, from: number, to: number): Promise<Word[]> {
 	await getModel();
 	const { stdout: samples } = await ffmpeg(["-v", "error", "-i", await sound(source, track, from, to), "-ac", "1", "-ar", String(RATE), "-f", "s16le", "-"], true);
-	const spoken = findSpeech(new Int16Array(samples.buffer, samples.byteOffset, Math.floor(samples.length / 2)));
+	const spoken = findSpeech(new Int16Array(samples.buffer, samples.byteOffset, Math.floor(samples.length / 2)), isMic);
 	if (!spoken.length) return [];
 
 	// In long silences Whisper invents words and gets the times wrong, so it only hears the speech.
@@ -95,15 +97,19 @@ export async function listen(source: string, track: number, from: number, to: nu
 /** A stretch of speech, in steps. */
 type Stretch = { start: number; end: number };
 
-/** Finds where someone is talking, by how loud each step is. */
-export function findSpeech(samples: Int16Array): Stretch[] {
+/**
+ * Finds where someone is talking, by how loud each step is. On a track that also has the game,
+ * speech doesn't have to stand out, so only silence is left out.
+ */
+export function findSpeech(samples: Int16Array, isMic: boolean): Stretch[] {
 	const levels = Array.from({ length: Math.floor(samples.length / STEP) }, (_, i) => {
 		let sum = 0;
 		for (let s = i * STEP; s < (i + 1) * STEP; s++) sum += (samples[s]! / 32768) ** 2;
 		return Math.sqrt(sum / STEP);
 	});
-	const loud = levels.toSorted((a, b) => a - b)[Math.floor(levels.length * 0.95)] ?? 0;
-	const threshold = Math.max(QUIETEST_SPEECH, loud * SPEECH);
+	const sorted = levels.toSorted((a, b) => a - b);
+	const level = (share: number) => sorted[Math.floor(sorted.length * share)] ?? 0;
+	const threshold = Math.max(QUIETEST_SPEECH, level(0.95) * SPEECH, isMic ? level(0.1) * ABOVE_NOISE : 0);
 	const steps = (seconds: number) => Math.round((seconds * RATE) / STEP);
 
 	const stretches: Stretch[] = [];

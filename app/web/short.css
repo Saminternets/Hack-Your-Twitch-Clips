@@ -39,6 +39,7 @@ dialog { width: min(960px, 90vw); padding: var(--space-6); border: 2px solid var
 dialog.sc-app { background: var(--panel); }
 dialog::backdrop { background: rgb(0 0 0 / .7); }
 dialog .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); }
-#facecam-picture { position: relative; margin: var(--space-4) 0; cursor: crosshair; touch-action: none; user-select: none; }
+#facecam-picture { position: relative; overflow: hidden; margin: var(--space-4) 0; cursor: crosshair; touch-action: none; user-select: none; }
 #facecam-frame { display: block; width: 100%; }
+#facecam-part { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .6); }
 #facecam-box { position: absolute; border: 3px solid var(--white); box-shadow: 0 0 0 2px var(--black), inset 0 0 0 2px var(--black); }

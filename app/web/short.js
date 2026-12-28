@@ -1,6 +1,6 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
 import { captionAt, toCaptions } from "./captions.js";
-import { drawPicture, drawText, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
+import { drawPicture, drawText, facecamPart, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
 import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
@@ -214,7 +214,8 @@ function setRole(track, role) {
 
 // The picture
 
-const stack = () => pieces(design, shared.facecam, { width: video.videoWidth, height: video.videoHeight });
+const source = () => ({ width: video.videoWidth, height: video.videoHeight });
+const stack = () => pieces(design, shared.facecam, source());
 const titleSeconds = () => design.titleSeconds || Infinity;
 
 // The two texts, with where each one's place is kept in the design.
@@ -361,7 +362,7 @@ async function makeCaptions() {
 	await showSpeechStatus();
 	const following = setInterval(showSpeechStatus, 1000);
 	try {
-		const words = await api(at("clips", clip.id, "captions"), "POST", { track, start: clip.start, end: clip.end });
+		const words = await api(at("clips", clip.id, "captions"), "POST", { track, isMic: roles[track] === "mic", start: clip.start, end: clip.end });
 		design.captions = toCaptions(words);
 		$("caption-status").textContent = words.length ? "Check the words. Empty a line to leave it out." : "No speech was heard in this clip.";
 		drawCaptionList();
@@ -382,7 +383,9 @@ $("caption-style").onchange = (event) => change({ captionStyle: event.target.val
 
 let box;
 function drawBox() {
-	Object.assign($("facecam-box").style, { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
+	const place = (id, { x, y, w, h }) => Object.assign($(id).style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+	place("facecam-box", box);
+	place("facecam-part", facecamPart(box, source()));
 }
 function chooseFacecam() {
 	video.pause();
@@ -525,7 +528,11 @@ window.addEventListener("beforeunload", (event) => exporting && event.preventDef
 
 document.addEventListener("keydown", (event) => {
 	if (!clip || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-	if (event.target.closest("textarea, select, input, dialog")) return;
+	if (event.target.closest("dialog")) return;
+	if (event.target.closest("textarea, select, input:not([type=range])")) {
+		if (event.key === "Escape") event.target.blur(); // So the shortcuts work again.
+		return;
+	}
 	const isSpace = event.key === " " && !event.target.closest("button, summary, a");
 	if (!isSpace && event.key.toLowerCase() !== "e") return;
 	event.preventDefault();

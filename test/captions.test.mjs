@@ -25,9 +25,13 @@ test("only the speech is listened to, and words keep the time they were said", (
 	// Quiet hiss, with someone talking from 4 to 5 and from 8 to 9 seconds.
 	const talks = (seconds) => (seconds >= 4 && seconds < 5) || (seconds >= 8 && seconds < 9);
 	const samples = Int16Array.from({ length: 12 * 16_000 }, (_, i) => Math.sin(i / 10) * (talks(i / 16_000) ? 9000 : 60));
-	const spoken = findSpeech(samples);
+	const spoken = findSpeech(samples, true);
 	assert.deepEqual(spoken, [{ start: 190, end: 260 }, { start: 390, end: 460 }]); // Steps of 0.02 seconds, with 0.2 around.
-	assert.deepEqual(findSpeech(new Int16Array(16_000)), []);
+	assert.deepEqual(findSpeech(new Int16Array(16_000), true), []);
+	// Loud hiss alone isn't speech on a mic, but could be a game with speech in it on a shared track.
+	const hiss = samples.map((_, i) => Math.sin(i / 10) * 600);
+	assert.deepEqual(findSpeech(hiss, true), []);
+	assert.equal(findSpeech(hiss, false).length, 1);
 
 	// Heard as 1.4 seconds, a silence of 0.4, and 1.4 seconds.
 	const words = [[0.2, 1.2, "Oh"], [1.5, 2.5, "no"], [3.4, 3.6, "you"]].map(([start, end, text]) => ({ start, end, text }));

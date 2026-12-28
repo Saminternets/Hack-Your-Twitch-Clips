@@ -119,9 +119,10 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		const input = await body(req);
 		const { start, end } = readTimes(input);
 		const source = sourceOf(recording.parts[clip.part]!);
-		const track = await readTrack(source, (input as { track?: unknown }).track);
+		const { track, isMic } = input as { track?: unknown; isMic?: unknown };
+		const heard = await readTrack(source, track);
 		if (end - start > MAX_PREVIEW) throw new BadRequest("This clip is too long for captions.");
-		return json(res, 200, await listen(source, track, start, end));
+		return json(res, 200, await listen(source, heard, isMic === true, start, end));
 	}
 	if (action === "short") {
 		if (req.method === "PUT") saveShort(id, item, await body(req));
