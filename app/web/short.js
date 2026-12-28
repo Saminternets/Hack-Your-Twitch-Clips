@@ -1,5 +1,6 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
-import { drawPicture, drawTitle, HEIGHT, pieces, placeTitle, titleImage, WIDTH } from "./frame.js";
+import { captionAt, toCaptions } from "./captions.js";
+import { drawPicture, drawText, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
 import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
@@ -11,12 +12,15 @@ const DEFAULTS = {
 	gameX: 0.5,
 	style: "plate",
 	titleSeconds: 5,
+	captionStyle: "outline",
+	captionX: WIDTH / 2,
+	captionY: 1120,
 	// Music is off, because YouTube and Instagram can block a video for it.
 	levels: { all: 100, mic: 100, game: 100, music: 0 },
 	duck: 60,
 };
-/** What belongs to one clip. Everything else carries over to the next Short. */
-const OWN = { title: "", x: WIDTH / 2, y: 760 };
+/** What belongs to one clip. Everything else carries over to the next Short. Caption times are in the recording. */
+const OWN = { title: "", x: WIDTH / 2, y: 760, captions: [] };
 
 const video = $("video");
 const context = $("picture").getContext("2d");
@@ -66,6 +70,7 @@ async function open() {
 		if (file) $("exported").textContent = `Exported as ${file}`;
 		$("editor").hidden = false;
 		drawControls();
+		drawCaptionList();
 		await Promise.all([loadVideo(), loadSounds(), document.fonts.load('850 88px "Anybody Wide"')]);
 		$("loading").hidden = true;
 		$("play").disabled = $("export").disabled = false;
@@ -105,7 +110,7 @@ async function loadSounds() {
 
 /** Keeps the design for this clip, and as the starting point for the next one. */
 function store() {
-	const { title, x, y, ...last } = design;
+	const { title, x, y, captions, ...last } = design;
 	const failed = (error) => showProblem(error);
 	api(at("clips", clip.id, "short"), "PUT", design).catch(failed);
 	api("settings", "PUT", { short: { ...shared, last } }).catch(failed);
@@ -130,6 +135,7 @@ function drawControls() {
 	$("title-seconds").value = String(design.titleSeconds);
 	for (const button of $("styles").children) button.setAttribute("aria-pressed", String(button.dataset.style === design.style));
 	for (const button of $("layouts").children) button.setAttribute("aria-pressed", String(button.dataset.layout === design.layout));
+	$("caption-style").value = design.captionStyle;
 	$("move-facecam").hidden = design.layout !== "facecam";
 	$("game-x").value = String(Math.round(design.gameX * 100));
 	const side = Math.round(Math.abs(design.gameX - 0.5) * 200);
@@ -211,22 +217,40 @@ function setRole(track, role) {
 const stack = () => pieces(design, shared.facecam, { width: video.videoWidth, height: video.videoHeight });
 const titleSeconds = () => design.titleSeconds || Infinity;
 
+// The two texts, with where each one's place is kept in the design.
+const TEXTS = {
+	title: { x: "x", y: "y", text: () => design.title, style: () => design.style },
+	caption: { x: "captionX", y: "captionY", text: (seconds) => captionAt(design.captions, clip.start + seconds)?.text ?? "", style: () => design.captionStyle },
+};
+const textItem = (name, seconds) => {
+	const { x, y, text, style } = TEXTS[name];
+	return { text: text(seconds), style: style(), x: design[x], y: design[y] };
+};
+/** The texts on screen at a moment in the clip. */
+function textsAt(seconds) {
+	const title = seconds < titleSeconds() ? [textItem("title", seconds)] : [];
+	return [...title, textItem("caption", seconds)].filter(({ text }) => text.trim());
+}
+
 function draw() {
 	if (!video.videoWidth) return;
 	drawPicture(context, video, stack());
-	const hasTitle = Boolean(design.title.trim());
-	const handle = $("title-handle");
-	handle.hidden = !hasTitle;
-	if (hasTitle) {
-		const { x, y, width, height } = placeTitle(context, design);
+	const seconds = clamp(position(), 0, clipLength());
+	for (const name of Object.keys(TEXTS)) {
+		const item = textItem(name, seconds);
+		const handle = $(`${name}-handle`);
+		handle.hidden = !item.text.trim();
+		if (handle.hidden) continue;
+		const { x, y, width, height } = placeText(context, item);
 		handle.style.left = `${(x / WIDTH) * 100}%`;
 		handle.style.top = `${(y / HEIGHT) * 100}%`;
 		handle.style.width = `${(width / WIDTH) * 100}%`;
 		handle.style.height = `${(height / HEIGHT) * 100}%`;
 		// While it is stopped, show the title even past its time, so it can be edited.
-		if (video.paused || position() < titleSeconds()) drawTitle(context, design);
+		if (name === "caption" || video.paused || seconds < titleSeconds()) drawText(context, item);
 	}
-	const seconds = clamp(position(), 0, clipLength());
+	const current = captionAt(design.captions, clip.start + seconds);
+	[...$("captions").children].forEach((row) => row.classList.toggle("is-current", row.caption === current));
 	$("now").textContent = minutes(seconds);
 	$("position").max = String(clipLength());
 	$("position").value = String(seconds);
@@ -252,38 +276,107 @@ $("game-x").oninput = (event) => {
 };
 $("game-x").onchange = store;
 
-const handle = $("title-handle");
-const moveTitle = (x, y) => {
-	const placed = placeTitle(context, { ...design, x, y });
-	Object.assign(design, { x: placed.x, y: placed.y });
-	draw();
-};
-handle.addEventListener("pointerdown", (event) => {
-	handle.setPointerCapture(event.pointerId);
-	const box = $("frame").getBoundingClientRect();
-	const from = placeTitle(context, design);
-	const move = (e) => moveTitle(from.x + ((e.clientX - event.clientX) / box.width) * WIDTH, from.y + ((e.clientY - event.clientY) / box.height) * HEIGHT);
-	$("clear-area").hidden = false;
-	handle.addEventListener("pointermove", move);
-	handle.addEventListener("lostpointercapture", () => {
-		handle.removeEventListener("pointermove", move);
-		$("clear-area").hidden = true;
-		store();
-	}, { once: true });
-});
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-handle.addEventListener("keydown", (event) => {
-	const arrow = ARROWS[event.key];
-	if (!arrow) return;
-	event.preventDefault();
-	// Further than the distance at which it snaps to the center.
-	const step = event.shiftKey ? 100 : 30;
-	const { x, y } = placeTitle(context, design);
-	moveTitle(x + arrow[0] * step, y + arrow[1] * step);
-	store();
-});
-handle.addEventListener("focus", () => handle.matches(":focus-visible") && ($("clear-area").hidden = false));
-handle.addEventListener("blur", () => ($("clear-area").hidden = true));
+for (const [name, keys] of Object.entries(TEXTS)) {
+	const handle = $(`${name}-handle`);
+	const place = () => placeText(context, textItem(name, position()));
+	const moveTo = (x, y) => {
+		design[keys.x] = x;
+		design[keys.y] = y;
+		const placed = place();
+		design[keys.x] = placed.x;
+		design[keys.y] = placed.y;
+		draw();
+	};
+	handle.addEventListener("pointerdown", (event) => {
+		video.pause(); // The caption would change while it is being dragged.
+		handle.setPointerCapture(event.pointerId);
+		const box = $("frame").getBoundingClientRect();
+		const from = place();
+		const move = (e) => moveTo(from.x + ((e.clientX - event.clientX) / box.width) * WIDTH, from.y + ((e.clientY - event.clientY) / box.height) * HEIGHT);
+		$("clear-area").hidden = false;
+		handle.addEventListener("pointermove", move);
+		handle.addEventListener("lostpointercapture", () => {
+			handle.removeEventListener("pointermove", move);
+			$("clear-area").hidden = true;
+			store();
+		}, { once: true });
+	});
+	handle.addEventListener("keydown", (event) => {
+		const arrow = ARROWS[event.key];
+		if (!arrow) return;
+		event.preventDefault();
+		video.pause();
+		// Further than the distance at which it snaps to the center.
+		const step = event.shiftKey ? 100 : 30;
+		const { x, y } = place();
+		moveTo(x + arrow[0] * step, y + arrow[1] * step);
+		store();
+	});
+	handle.addEventListener("focus", () => handle.matches(":focus-visible") && ($("clear-area").hidden = false));
+	handle.addEventListener("blur", () => ($("clear-area").hidden = true));
+}
+
+// Captions
+
+function drawCaptionList() {
+	const inClip = design.captions.filter(({ start, end }) => end > clip.start && start < clip.end);
+	$("make-captions").textContent = design.captions.length ? "Make them again" : "Make captions";
+	$("captions").replaceChildren(
+		...inClip.map((caption) => {
+			const input = element("input", { className: "sc-field", value: caption.text, spellcheck: true });
+			input.setAttribute("aria-label", `Caption at ${minutes(Math.max(0, caption.start - clip.start))}`);
+			input.oninput = () => {
+				caption.text = input.value;
+				draw();
+			};
+			input.onchange = store;
+			// Show the caption that is being corrected.
+			input.onfocus = () => {
+				video.pause();
+				video.currentTime = offset + Math.max(0, caption.start - clip.start) + 0.01;
+			};
+			const row = element("li", {}, element("span", { className: "sc-time", textContent: minutes(Math.max(0, caption.start - clip.start)) }), input);
+			return Object.assign(row, { caption });
+		}),
+	);
+}
+
+/** Follows the download of the speech model, which happens before the first captions. */
+async function showSpeechStatus() {
+	const { downloading, share } = await api("speech").catch(() => ({}));
+	if (!$("make-captions").disabled) return;
+	$("caption-status").textContent = downloading
+		? `Downloading the speech model, ${Math.round(share * 100)}%. This happens once.`
+		: "Listening to the clip. You can go on editing.";
+}
+
+async function makeCaptions() {
+	if (!sounds.length) return ($("caption-status").textContent = "This recording has no sound.");
+	const roles = rolesInUse();
+	// The mic alone is easiest to understand. Without one, listen to what plays.
+	const track = Math.max(0, roles.includes("mic") ? roles.indexOf("mic") : roles.findIndex((role) => role !== "off"));
+	$("make-captions").disabled = true;
+	$("problem").hidden = true;
+	await showSpeechStatus();
+	const following = setInterval(showSpeechStatus, 1000);
+	try {
+		const words = await api(at("clips", clip.id, "captions"), "POST", { track, start: clip.start, end: clip.end });
+		design.captions = toCaptions(words);
+		$("caption-status").textContent = words.length ? "Check the words. Empty a line to leave it out." : "No speech was heard in this clip.";
+		drawCaptionList();
+		draw();
+		store();
+	} catch (error) {
+		$("caption-status").textContent = "";
+		showProblem(error);
+	} finally {
+		clearInterval(following);
+		$("make-captions").disabled = false;
+	}
+}
+$("make-captions").onclick = makeCaptions;
+$("caption-style").onchange = (event) => change({ captionStyle: event.target.value });
 
 // Where the facecam is
 
@@ -393,6 +486,15 @@ $("position").oninput = (event) => (video.currentTime = offset + Number(event.ta
 
 // Export
 
+/** The texts from start to end of the clip, as stretches in which nothing changes. */
+function textTimeline() {
+	const length = clipLength();
+	const changes = [titleSeconds(), ...design.captions.flatMap(({ start, end }) => [start - clip.start, end - clip.start])];
+	const times = [...new Set([0, ...changes.filter((seconds) => seconds > 0 && seconds < length).map((seconds) => Math.round(seconds * 1000) / 1000), length])].sort((a, b) => a - b);
+	const stretches = times.slice(1).map((end, i) => ({ seconds: end - times[i], items: textsAt((times[i] + end) / 2) }));
+	return stretches.some(({ items }) => items.length) ? stretches.filter(({ seconds }) => seconds >= 0.001) : [];
+}
+
 async function exportShort() {
 	if (exporting || $("export").disabled) return;
 	exporting = true;
@@ -403,9 +505,9 @@ async function exportShort() {
 		const chosen = structuredClone(design);
 		const form = new FormData();
 		form.set("pieces", JSON.stringify(stack()));
-		if (chosen.title.trim()) {
-			form.set("title", await titleImage(chosen));
-			form.set("titleSeconds", String(chosen.titleSeconds || Math.ceil(clipLength()) + 1));
+		for (const { seconds, items } of textTimeline()) {
+			form.append("text", await textImage(items));
+			form.append("textSeconds", seconds.toFixed(3));
 		}
 		form.set("mix", await renderMix(tracks, talking, chosen.levels, chosen.duck, clipLength()));
 		const { short } = await api(at("clips", clip.id, "short"), "POST", form);

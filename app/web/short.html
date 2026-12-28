@@ -33,14 +33,27 @@
 					<option value="5">First 5 seconds</option>
 					<option value="0">The whole clip</option>
 				</select>
-				<p class="sc-muted small">Drag the title in the picture, or select it and use the arrow keys. It stays inside the area that YouTube and Instagram don't cover.</p>
+				<p class="sc-muted small">Drag the title or captions in the picture, or select them and use the arrow keys. They stay inside the area that YouTube and Instagram don't cover.</p>
+
+				<h2 class="heading">Captions</h2>
+				<div class="choices">
+					<button class="sc-btn" id="make-captions">Make captions</button>
+					<select class="sc-field" id="caption-style" aria-label="Caption style">
+						<option value="outline">Outline</option>
+						<option value="plate">Plate</option>
+						<option value="red">Red</option>
+					</select>
+				</div>
+				<p class="sc-muted small" id="caption-status" role="status"></p>
+				<ol id="captions"></ol>
 			</section>
 
 			<section class="middle">
 				<div class="frame" id="frame">
 					<canvas id="picture" width="720" height="1280"></canvas>
 					<div id="clear-area" hidden></div>
-					<button id="title-handle" aria-label="Move the title" hidden></button>
+					<button class="handle" id="title-handle" aria-label="Move the title" hidden></button>
+					<button class="handle" id="caption-handle" aria-label="Move the captions" hidden></button>
 					<p id="loading" role="status">Loading the clip</p>
 				</div>
 				<div class="player">

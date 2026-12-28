@@ -4,6 +4,7 @@ import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
 import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, type Short, sound, thumbnail } from "./media.ts";
 import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
+import { listen, speechStatus } from "./speech.ts";
 
 const FIRST_PORT = Number(process.env.PORT) || 4710;
 const PORTS_TO_TRY = 10;
@@ -12,6 +13,8 @@ let hosts: string[] = [];
 /** Seconds of video on each side of a clip, so its ends can be dragged outwards. The page uses the same number. */
 const MARGIN = 30;
 const MAX_PREVIEW = 900;
+/** Enough for the captions of a clip as long as a preview can be. */
+const MAX_TEXT = 200_000;
 /** Enough for the sound of a clip as long as a preview can be. */
 const MAX_UPLOAD = 200e6;
 const SHORT_HEIGHT = 1920;
@@ -80,6 +83,7 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		if (req.method === "PUT") saveSettings(await body(req));
 		return json(res, 200, readSettings());
 	}
+	if (area === "speech") return json(res, 200, speechStatus());
 	if (area === "previews") {
 		const file = previewFile(id);
 		if (!file) throw new NotFound("Not found");
@@ -111,6 +115,14 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 
 	if (kind !== "clips") throw new NotFound("Not found");
 	const clip = findClip(id, item);
+	if (req.method === "POST" && action === "captions") {
+		const input = await body(req);
+		const { start, end } = readTimes(input);
+		const source = sourceOf(recording.parts[clip.part]!);
+		const track = await readTrack(source, (input as { track?: unknown }).track);
+		if (end - start > MAX_PREVIEW) throw new BadRequest("This clip is too long for captions.");
+		return json(res, 200, await listen(source, track, start, end));
+	}
 	if (action === "short") {
 		if (req.method === "PUT") saveShort(id, item, await body(req));
 		else if (req.method === "POST") {
@@ -144,8 +156,7 @@ async function sendMedia(req: IncomingMessage, res: ServerResponse, url: URL, so
 	const from = Math.max(0, number(url, "from") ?? 0);
 	if (action === "thumbnail") return sendFile(req, res, await thumbnail(source, from));
 	if (action === "sound") {
-		const track = number(url, "track") ?? 0;
-		if (!Number.isInteger(track) || track < 0 || track >= (await lengthAndTracks(source)).tracks) throw new NotFound("There is no such audio track.");
+		const track = await readTrack(source, number(url, "track") ?? 0);
 		const end = Math.min(number(url, "to") ?? from + 60, from + MAX_PREVIEW);
 		return sendFile(req, res, await sound(source, track, from, end));
 	}
@@ -153,6 +164,12 @@ async function sendMedia(req: IncomingMessage, res: ServerResponse, url: URL, so
 	const to = Math.min(number(url, "to") ?? from + 60, from + MAX_PREVIEW);
 	const ready = await preview(source, from, to, !url.searchParams.has("later"));
 	json(res, 200, { from: ready.from, to: ready.to, video: `/api/previews/${basename(ready.file)}`, peaks: await peaks(ready.file) });
+}
+
+async function readTrack(source: string, track: unknown): Promise<number> {
+	const { tracks } = await lengthAndTracks(source);
+	if (!Number.isInteger(track) || (track as number) < 0 || (track as number) >= tracks) throw new NotFound("There is no such audio track.");
+	return track as number;
 }
 
 function findClip(id: string, clipId: string): Clip {
@@ -204,7 +221,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
 	let text = "";
 	for await (const chunk of req.setEncoding("utf8")) {
 		text += chunk;
-		if (text.length > 10_000) throw new BadRequest("That's too much data.");
+		if (text.length > MAX_TEXT) throw new BadRequest("That's too much data.");
 	}
 	try {
 		return JSON.parse(text);
@@ -213,7 +230,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
 	}
 }
 
-/** Reads an export: how to cut the picture, the sound mix, and the title as an image. */
+/** Reads an export: how to cut the picture, the sound mix, and images of the title and captions. */
 async function readShort(req: IncomingMessage): Promise<Short> {
 	if (!(Number(req.headers["content-length"]) <= MAX_UPLOAD)) throw new BadRequest("This clip is too long to export as a Short.");
 	const chunks: Buffer[] = [];
@@ -223,15 +240,18 @@ async function readShort(req: IncomingMessage): Promise<Short> {
 		.catch(() => {
 			throw new BadRequest("The export couldn't be read.");
 		});
-	const bytes = async (name: string) => {
-		const file = form.get(name);
-		return file instanceof Blob ? new Uint8Array(await file.arrayBuffer()) : null;
+	const bytes = async (file: unknown) => {
+		if (!(file instanceof Blob)) throw new BadRequest("The export is missing something.");
+		return new Uint8Array(await file.arrayBuffer());
 	};
-	const mix = await bytes("mix");
-	const image = await bytes("title");
-	const seconds = Number(form.get("titleSeconds"));
-	if (!mix || (image && !(seconds > 0))) throw new BadRequest("The export is missing something.");
-	return { pieces: readPieces(String(form.get("pieces"))), mix, title: image && { image, seconds } };
+	const pieces = readPieces(String(form.get("pieces")));
+	const mix = await bytes(form.get("mix"));
+	const lasting = form.getAll("textSeconds").map(Number);
+	const images = await Promise.all(form.getAll("text").map(bytes));
+	if (lasting.length !== images.length || !lasting.every((seconds) => seconds > 0 && seconds <= MAX_PREVIEW)) {
+		throw new BadRequest("The title and captions need a time each.");
+	}
+	return { pieces, mix, texts: images.map((image, i) => ({ image, seconds: lasting[i]! })) };
 }
 
 /** These numbers go into ffmpeg's filters, so nothing but sensible numbers gets through. */

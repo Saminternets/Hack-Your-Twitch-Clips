@@ -52,7 +52,7 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Even out loudness so every clip plays at a similar volume
 - [x] Mute the music track on export unless you turn it up (sim 16)
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
-- [ ] Automatic captions made on this computer, which you can correct (sim 15)
+- [x] Automatic captions made on this computer, which you can correct (sim 15)
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
 - [ ] Export all saved clips at once

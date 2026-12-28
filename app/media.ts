@@ -29,7 +29,7 @@ export function cleanCache(): void {
 	for (const { file, size, changed } of files) {
 		total += size;
 		const age = Date.now() - changed;
-		if (age > CACHE_MS || (total > CACHE_BYTES && age > IN_USE_MS)) rmSync(file, { force: true });
+		if (age > CACHE_MS || (total > CACHE_BYTES && age > IN_USE_MS)) rmSync(file, { force: true, recursive: true });
 	}
 }
 const pick = (stats?: Stats) => ({ size: stats?.size ?? 0, changed: stats?.mtimeMs ?? 0 });
@@ -38,12 +38,12 @@ const waiting: (() => void)[] = [];
 let running = 0;
 
 /** Runs ffmpeg, a couple of jobs at a time. Urgent jobs go to the front of the line. */
-async function ffmpeg(args: string[], urgent = false): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
+export async function ffmpeg(args: string[], urgent = false, cwd?: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
 	if (running >= MAX_JOBS) await new Promise<void>((go) => (urgent ? waiting.unshift(go) : waiting.push(go)));
 	else running++;
 	try {
 		return await new Promise((resolve, reject) => {
-			const child = spawn(FFMPEG, ["-nostdin", "-hide_banner", ...args], { windowsHide: true });
+			const child = spawn(FFMPEG, ["-nostdin", "-hide_banner", ...args], { windowsHide: true, cwd });
 			const out: Buffer[] = [];
 			const err: Buffer[] = [];
 			child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
@@ -171,21 +171,24 @@ export type Box = { x: number; y: number; w: number; h: number };
 export type Short = {
 	/** Parts of the picture, stacked from the top. Each fills the width and is `height` pixels tall. */
 	pieces: { box: Box; height: number }[];
-	/** A 1080 x 1920 PNG laid over the video for its first seconds. */
-	title: { image: Uint8Array; seconds: number } | null;
+	/** 1080 x 1920 PNGs with the title and captions, shown one after the other from the start. */
+	texts: { image: Uint8Array; seconds: number }[];
 	/** The finished sound mix, as a WAV. */
 	mix: Uint8Array;
 };
 
 /** Makes the vertical video for Shorts and Reels. */
-export async function exportShort(source: string, start: number, end: number, folder: string, name: string, { pieces, title, mix }: Short): Promise<string> {
+export async function exportShort(source: string, start: number, end: number, folder: string, name: string, { pieces, texts, mix }: Short): Promise<string> {
 	const scratch = join(CACHE, randomUUID());
-	const mixFile = `${scratch}.wav`;
-	const titleFile = `${scratch}.png`;
+	const mixFile = join(scratch, "mix.wav");
+	const textList = join(scratch, "texts.txt");
 	try {
-		mkdirSync(CACHE, { recursive: true });
+		mkdirSync(scratch, { recursive: true });
 		writeFileSync(mixFile, mix);
-		if (title) writeFileSync(titleFile, title.image);
+		texts.forEach(({ image }, i) => writeFileSync(join(scratch, `${i}.png`), image));
+		// Without the frame rate, ffmpeg would round the times to 0.04 seconds. Setting it needs "-safe 0".
+		const shown = texts.map(({ seconds }, i) => `file ${i}.png\noption framerate 1000\nduration ${seconds.toFixed(3)}\n`);
+		writeFileSync(textList, `ffconcat version 1.0\n${shown.join("")}`);
 		const cut = pieces.map(
 			({ box: { x, y, w, h }, height }, i) =>
 				`[in${i}]crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},scale=${SHORT_WIDTH}:${height}:flags=lanczos,setsar=1[piece${i}]`,
@@ -195,17 +198,16 @@ export async function exportShort(source: string, start: number, end: number, fo
 			`[0:v:0]split=${pieces.length}${all("in")}`,
 			...cut,
 			`${all("piece")}${pieces.length > 1 ? `vstack=inputs=${pieces.length}` : "null"}[picture]`,
-			title ? `[picture][2:v]overlay=enable='lt(t,${title.seconds})',format=yuv420p[video]` : "[picture]format=yuv420p[video]",
+			texts.length ? "[picture][2:v]overlay,format=yuv420p[video]" : "[picture]format=yuv420p[video]",
 			`[1:a]${await evenLoudness(mixFile)}[audio]`,
 		];
 		return await writeClip(source, start, folder, name, [
-			"-ss", String(start), "-t", String(end - start), "-i", source, "-i", mixFile, ...(title ? ["-i", titleFile] : []),
+			"-ss", String(start), "-t", String(end - start), "-i", source, "-i", mixFile, ...(texts.length ? ["-f", "concat", "-safe", "0", "-i", textList] : []),
 			"-filter_complex", filters.join(";"), "-map", "[video]", "-map", "[audio]", "-t", String(end - start),
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
 		]);
 	} finally {
-		rmSync(mixFile, { force: true });
-		rmSync(titleFile, { force: true });
+		rmSync(scratch, { recursive: true, force: true });
 	}
 }
 
