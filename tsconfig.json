@@ -5,7 +5,8 @@
     "module": "ES2022",
     "moduleResolution": "Bundler",
     "types": ["node"],
+    "rewriteRelativeImportExtensions": true,
     "noImplicitOverride": true
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "app/*.ts"]
 }

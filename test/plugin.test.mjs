@@ -109,7 +109,7 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 	const child = spawn(
 		process.execPath,
 		["bin/plugin.js", "-port", server.address().port, "-pluginUUID", UUID, "-registerEvent", "registerPlugin", "-info", JSON.stringify(info)],
-		{ cwd: PLUGIN_DIR, env: { ...process.env, STREAM_CLIPPER_DIR: directory }, stdio: "inherit" },
+		{ cwd: PLUGIN_DIR, env: { ...process.env, STREAM_CLIPPER_DIR: directory, PORT: String(20_000 + Math.floor(Math.random() * 20_000)) }, stdio: "inherit" },
 	);
 	const kill = async () => {
 		if (child.exitCode === null && child.signalCode === null) {
@@ -136,10 +136,10 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 			const from = sent.length;
 			socket.send(JSON.stringify({ event: "keyDown", ...key, payload }));
 			const titles = () => sent.slice(from).filter((m) => m.event === "setTitle").map((m) => m.payload.title);
-			await until(() => sent.slice(from).some((m) => m.event === "setState" && m.payload.state === 1), "the key to flip");
+			const shown = () => sent.slice(from).find((m) => (m.event === "setState" && m.payload.state === 1) || (m.event === "setImage" && m.payload.image));
+			const { event } = await until(shown, "the key to flip");
 			const title = titles().find((t) => t && t !== "Saving");
-			const image = sent.slice(from).find((m) => m.event === "setImage").payload.image;
-			return { ok: image === undefined, title, waiting: titles().includes("Saving") };
+			return { ok: event === "setState", title, waiting: titles().includes("Saving") };
 		},
 	};
 }
@@ -287,4 +287,19 @@ test("a slow answer from OBS still saves the time of the press, and no answer sh
 	obs.delay = 7000;
 	assert.deepEqual(await plugin.press("story"), { ok: false, title: "No reply", waiting: true });
 	assert.equal(plugin.entries()[0].length, 2);
+});
+
+test("ending a recording opens it in the review page", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	await plugin.press("funny");
+	obs.emit("RecordStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath: "D:/Recordings/one.mp4" });
+	const { payload } = await until(() => plugin.sent.find((m) => m.event === "openUrl"), "the page to open");
+	const { origin, hash } = new URL(payload.url);
+	const page = await fetch(origin);
+	assert.match(await page.text(), /Stream Clipper/);
+	const recording = await (await fetch(`${origin}/api/recordings/${hash.slice(1)}`)).json();
+	assert.equal(recording.finished, true);
+	assert.deepEqual(recording.clips.map((c) => c.labels), [["Funny"]]);
 });

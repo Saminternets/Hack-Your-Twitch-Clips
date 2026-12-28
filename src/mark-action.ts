@@ -1,5 +1,5 @@
 import { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
-import type { MarkResult, Recorder } from "./recorder";
+import type { MarkResult, Recorder } from "./recorder.ts";
 
 type MarkSettings = { label?: string };
 
@@ -10,7 +10,7 @@ const PROBLEMS = { "no-obs": "No OBS", "not-recording": "Not\nrecording", paused
 
 /** The two key states in manifest.json. */
 const READY = 0;
-const FLIPPED = 1;
+const SAVED = 1;
 const NOT_SAVED_IMAGE = "imgs/actions/not-saved";
 
 export const formatTime = (ms: number): string => {
@@ -47,17 +47,19 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 
 		// Flip the key long enough to read the saved time, or the problem, then flip it back.
 		// Stream Deck's own check and alert would cover that text, so they aren't used.
-		const saved = result?.ok === true;
-		const title = !result ? "Error" : result.ok ? formatTime(result.ms) : PROBLEMS[result.reason];
-		await ev.action.setImage(saved ? undefined : NOT_SAVED_IMAGE, { state: FLIPPED });
-		await ev.action.setTitle(title, { state: FLIPPED });
-		await ev.action.setState(FLIPPED);
-		this.flashes.set(
-			ev.action.id,
-			setTimeout(() => {
-				void ev.action.setState(READY);
-				void ev.action.setTitle(undefined, { state: READY });
-			}, saved ? SAVED_MS : PROBLEM_MS),
-		);
+		const { action } = ev;
+		if (result?.ok) {
+			await action.setTitle(formatTime(result.ms), { state: SAVED });
+			await action.setState(SAVED);
+		} else {
+			await action.setTitle(result ? PROBLEMS[result.reason] : "Error", { state: READY });
+			await action.setImage(NOT_SAVED_IMAGE, { state: READY });
+		}
+		const flipBack = () => {
+			void action.setState(READY);
+			void action.setImage(undefined, { state: READY });
+			void action.setTitle(undefined, { state: READY });
+		};
+		this.flashes.set(action.id, setTimeout(flipBack, result?.ok ? SAVED_MS : PROBLEM_MS));
 	}
 }

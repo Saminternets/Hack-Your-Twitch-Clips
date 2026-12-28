@@ -1,22 +1,9 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-/**
- * Each recording gets one JSON Lines file. Every line is appended as it happens,
- * so a crash in OBS or the plugin can't lose moments that were already marked.
- */
-export type Entry =
-	| { type: "start"; at: string; recordDirectory: string | null; path: string | null }
-	| { type: "mark"; at: string; label: string; ms: number }
-	| { type: "file"; at: string; path: string; ms: number }
-	| { type: "stop"; at: string; path: string | null };
+import { basename, join } from "node:path";
+import { defaultDirectory, type Entry } from "./markers.ts";
 
 /** Allowance for clock differences when matching a recording to a file. */
 const SLOP_MS = 2000;
-
-export const defaultDirectory = (): string =>
-	process.env.STREAM_CLIPPER_DIR ?? join(homedir(), "stream-clipper", "markers");
 
 export class MarkerStore {
 	private file: string | null = null;
@@ -49,10 +36,13 @@ export class MarkerStore {
 		this.append({ type: "file", at: new Date().toISOString(), path, ms });
 	}
 
-	close(path: string | null): void {
-		if (!this.file) return;
+	/** Ends the recording and returns the id the review page knows it by. */
+	close(path: string | null): string | null {
+		if (!this.file) return null;
 		this.append({ type: "stop", at: new Date().toISOString(), path });
+		const id = basename(this.file, ".jsonl");
 		this.file = null;
+		return id;
 	}
 
 	/** Forgets the current file without ending it, for when the connection to OBS drops. */

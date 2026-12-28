@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.sdPlugin/bin/
+*.sdPlugin/app/
 *.sdPlugin/logs/
 
 # Recordings and markers are personal, so keep them out of the repo

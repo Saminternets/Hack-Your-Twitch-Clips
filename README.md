@@ -2,21 +2,36 @@
 
 Mark good moments from a Stream Deck while you record in OBS, then turn them into YouTube Shorts and Instagram Reels.
 
-**Status:** the Stream Deck buttons work in automated tests against stand-ins for Stream Deck and OBS. They have not been tried on a real Windows machine yet. The review page and the vertical editor are not built. See [FEATURES.md](FEATURES.md) for the plan.
+**Status:** the Stream Deck buttons and the page for saving clips work in automated tests with stand-ins for Stream Deck and OBS. They have not been tried on a real Windows machine yet. The vertical editor is not built. See [FEATURES.md](FEATURES.md) for the plan.
 
-## Set up the buttons on Windows
+## Set it up on Windows
 
 You need Windows 10 or later, Stream Deck 7.1 or later, and OBS.
 
+1. Open Terminal and run `winget install Gyan.FFmpeg`. The clipper uses ffmpeg to read and cut video. Restart Stream Deck afterwards so it can find it.
 1. There is no download yet, so build the installer with the steps under [Work on it](#work-on-it). Then open `dist\com.saminternets.stream-clipper.streamDeckPlugin` and let Stream Deck install it.
 2. In OBS, open **Tools > WebSocket Server Settings**, turn the server on, and copy the password.
-3. In Stream Deck, drag **Funny**, **Big play**, **Story** and **Mark** from the **Stream Clipper** group (the plugin's name in Stream Deck) onto your keys.
+3. In Stream Deck, drag **Funny**, **Big play**, **Story**, **Mark** and **Review clips** from the **Stream Clipper** group (the plugin's name in Stream Deck) onto your keys.
 4. Click any one of those keys and paste the OBS password. All the buttons share it.
 5. Start recording in OBS and press a button. The key flips for a second and shows the recording time it saved.
 
 A button shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
 
 OBS also gets a chapter marker with the same label. OBS writes those into Hybrid MP4 and Hybrid MOV recordings only.
+
+## Save clips after the stream
+
+When you end the recording, your browser opens on the first moment you marked, with the footage around it already selected. The **Review clips** button opens the same page at any time.
+
+1. Press **Space** to watch the clip.
+2. Drag its ends, or use the 5-second buttons, to change the length.
+3. Press **S** to save it or **X** to skip it. The next moment opens while the clip saves.
+
+Click the line at the top to look anywhere else in the recording. Only the parts you save become files. They go to `Videos\Stream clips` unless you choose another folder in **Settings**, where you can also stop the page from opening by itself.
+
+Saved clips are the full picture with every OBS audio track kept separate. Making them vertical is the next step to be built.
+
+The page runs on your own computer, and your recordings are never uploaded.
 
 ## Where the timestamps go
 
@@ -28,18 +43,19 @@ Each recording gets one file in `stream-clipper\markers` in your Windows user fo
 {"type":"stop","at":"2026-01-01T21:00:00.000Z","path":"D:/Recordings/stream.mp4"}
 ```
 
-`ms` is the recording time in milliseconds. If OBS splits a recording, a `file` line gives each new video's path and the time it began. If OBS crashes, there is no `stop` line.
+`ms` is the recording time in milliseconds. If OBS splits a recording, a `file` line gives each new video's path and the time it began. If OBS crashes, there is no `stop` line. What you decide on the review page goes in a `.review.json` file beside it.
 
 ## Work on it
 
-Use Node.js 24 or later.
+Use Node.js 24 or later. The tests need ffmpeg.
 
 ```sh
 npm install
 npm test       # type check, build, and end-to-end tests
+npm run review # runs the review page without Stream Deck
 npm run pack   # makes the installer in dist/
 ```
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The fonts in `app/web/design/fonts` have their own [SIL Open Font License](app/web/design/fonts).

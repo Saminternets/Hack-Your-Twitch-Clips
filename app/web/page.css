@@ -1,0 +1,42 @@
+/* Layout for the review page. Colors, type and components come from design/. */
+body { min-height: 100vh; margin: 0; padding: var(--space-8); }
+[hidden] { display: none !important; }
+header { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-6); }
+header h1 { flex: 1; }
+a.sc-btn { text-decoration: none; }
+#problem { margin-bottom: var(--space-6); }
+#problem form { display: flex; gap: var(--space-3); margin-top: var(--space-3); }
+#problem > div { flex: 1; }
+
+.recording { display: flex; gap: var(--space-6); align-items: baseline; padding: var(--space-4); border-top: 1px solid var(--line-soft); color: inherit; text-decoration: none; }
+.recording:hover { background: var(--panel); }
+.recording span:last-child { margin-left: auto; }
+
+.strip-area { margin-bottom: var(--space-6); }
+.sc-strip { cursor: pointer; }
+#here { position: absolute; top: 24px; width: 2px; height: 24px; background: var(--white); pointer-events: none; }
+
+.columns { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(320px, 1fr); gap: var(--space-8); align-items: start; }
+.footage { position: relative; aspect-ratio: 16 / 9; background: var(--field); }
+.footage video { width: 100%; height: 100%; display: block; background: var(--black); }
+.sc-app #loading { position: absolute; inset: 0; display: grid; place-items: center; background: var(--field); }
+.controls { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-4) 0 var(--space-3); }
+.controls #label { width: auto; margin-right: auto; }
+#now { min-width: 4.2em; }
+#play { min-width: 84px; }
+#playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--grey); z-index: 1; pointer-events: none; }
+.read, .read div { display: flex; align-items: center; gap: var(--space-2); }
+.read { justify-content: space-between; margin: var(--space-3) 0; }
+.read .sc-btn { min-height: 36px; padding: 0 10px; }
+
+#clips { max-height: calc(100vh - 250px); overflow-y: auto; }
+.sc-clip-thumb img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.sc-clip.is-skipped img { opacity: .35; }
+.sc-clip-times { text-align: right; }
+.sc-clip .sc-shape { width: 20px; height: 20px; }
+
+dialog { width: 560px; padding: var(--space-6); border: 2px solid var(--line); border-radius: var(--radius-control); }
+dialog.sc-app { background: var(--panel); }
+dialog::backdrop { background: rgb(0 0 0 / .7); }
+dialog form { display: grid; gap: var(--space-4); }
+dialog .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); }

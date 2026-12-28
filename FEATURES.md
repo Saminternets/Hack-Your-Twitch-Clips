@@ -20,17 +20,24 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [ ] Show recording status and the number of marks on the buttons (sim 2, 12)
 - [ ] Warn if OBS records standard MP4, which a crash can ruin (sim 5)
 
-## Step 2: Review page
+## Step 2: Look through the recording and save clips
 
-- [ ] Show each mark as a rough clip, with a window set per label: 30 seconds before and 10 after by default, longer for Story (sim 4)
-- [ ] Extend a clip to any point in the recording (sim 3)
-- [ ] Merge marks whose clips overlap, and keep every label (sim 8)
-- [ ] Keep, skip or relabel from the keyboard (sim 10)
-- [ ] Suggest a tighter start and end, so the hook comes first (sim 13)
+- [x] Open by itself on the first marked moment when the recording ends
+- [x] Show each mark with the footage around it: 30 seconds before and 10 after, or 90 before for Story (sim 4)
+- [x] Join marks that overlap, and keep every label (sim 8)
+- [x] Adjust the length by dragging the ends, with 5-second buttons, or from the keyboard (sim 3)
+- [x] Look anywhere else in the recording, and save a clip there too
+- [x] Save only when asked, as a separate file in a chosen folder, while the next moment opens
+- [x] Cut exactly at the chosen times and keep every audio track separate (sim 7, 11)
+- [x] Skip and relabel (sim 10)
+- [x] Work with recordings that were split, moved or cut off by a crash (sim 17, 18)
+- [ ] Change how much time each label adds from the settings
 
 ## Step 3: Vertical editor and export
 
-- [ ] Saved layouts, with facecam above gameplay, set once (sim 6)
+- [ ] Make it a Short in one step: a saved clip opens with the facecam layout, captions and balanced sound already applied, ready to export
+- [ ] Saved layouts, with facecam above gameplay as the default, set once (sim 6)
+- [ ] A short hook title over the first few seconds
 - [ ] Read mic, game and music as separate tracks from the OBS recording, with a name for each (sim 7)
 - [ ] Set the mic and game volume per clip and hear the mix before exporting
 - [ ] Lower the game automatically while the mic is talking, with a control for how much
@@ -39,10 +46,12 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [ ] Drag text into place, snapping to the area Shorts and Reels leave clear (sim 14)
 - [ ] Automatic captions made on this computer, which you can correct (sim 15)
 - [ ] Warn when a clip passes 60 seconds (sim 16)
-- [ ] Export exact cuts at 1080 x 1920, one clip or all kept clips at once (sim 11)
+- [ ] Export at 1080 x 1920, one clip or all saved clips at once
 
 ## Later
 
+- [ ] Combine saved clips into one longer horizontal video
+- [ ] Suggest a tighter start and end, so the hook comes first (sim 13)
 - [ ] Suggest unmarked moments from loud audio or chat spikes, and support a hotkey or foot pedal (sim 9)
 - [ ] Save a poll or quiz question with each clip, to add in the YouTube app
 - [ ] Upload to YouTube as a private draft
