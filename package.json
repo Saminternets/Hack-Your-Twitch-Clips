@@ -1,6 +1,6 @@
 {
   "name": "hack-your-twitch-clips",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Mark stream moments from a Stream Deck, then turn them into Shorts and Reels",
   "license": "MIT",
   "private": true,

@@ -303,6 +303,22 @@ test("dragging a picture or using the arrow keys shows another part of it", asyn
 	await looksTheSame();
 });
 
+test("a facecam box drawn slightly too large shows no strip of the game at its edges", async () => {
+	// Up to a pixel too far on the left and top, as a hand-drawn box is.
+	const facecam = { x: 1047.4 / 1280, y: 545.4 / 720, w: 232.6 / 1280, h: 174.6 / 720 };
+	await openCamera({ facecam });
+	const file = await exported();
+	// The facecam starts 132 pixels from the left and right at the top.
+	for (const [x, y] of [[134, 300], [540, 1], [540, 612]]) {
+		const [inPreview, inFile] = [await previewPixel(x, y), pixel(file, 1, x, y)];
+		assert.ok(isColor(inPreview, RED) && isColor(inFile, RED), `${x},${y}: ${inPreview} in the preview, ${inFile} in the file`);
+	}
+	// An odd pixel is as exact as an even one.
+	await openCamera({ facecam: { ...facecam, x: 1049 / 1280, y: 547 / 720, w: 231 / 1280, h: 173 / 720 } });
+	const other = await exported();
+	assert.ok(isColor(pixel(other, 1, 540, 1), RED) && isColor(pixel(other, 1, 940, 300), GREEN));
+});
+
 test("a Short made before there were sizes opens with all of the facecam", async () => {
 	await openCamera({ last: { layout: "facecam", gameX: 0.92 } });
 	assert.ok(isColor(await previewPixel(930, 300), GREEN));

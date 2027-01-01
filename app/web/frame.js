@@ -40,6 +40,19 @@ function widen(box, by) {
 	return { x: within(box.x, box.w, w), y: within(box.y, box.h, h), w, h };
 }
 
+/**
+ * The whole pixels inside a box, without the outermost one. Video colors run over by a pixel,
+ * and a hand-drawn box is easily a little too large, so a strip of game would show along the facecam's edge.
+ */
+function insideOf({ x, y, w, h }, { width, height }) {
+	const slack = 0.01; // So a box that is already on whole pixels stays there.
+	// At the edge of the recording there is nothing to keep out.
+	const first = (start) => (start < 1 ? 0 : Math.ceil(start - slack) + 1);
+	const last = (end, size) => (end > size - 1 ? size : Math.floor(end + slack) - 1);
+	const [left, top, right, bottom] = [first(x * width), first(y * height), last((x + w) * width, width), last((y + h) * height, height)];
+	return { x: left / width, y: top / height, w: (right - left) / width, h: (bottom - top) / height };
+}
+
 /** Which parts of the picture to stack, from the top, and how each sits in its area. */
 export function pieces(design, facecam, source) {
 	const game = (height, rest) => place(WHOLE, source, height, { zoom: design.gameZoom, x: design.gameX, y: design.gameY, rest });
@@ -47,7 +60,7 @@ export function pieces(design, facecam, source) {
 	const height = even(HEIGHT * design.facecamSize);
 	const zoom = design.facecamZoom;
 	// Zooming out past the box shows what is around it, for a box that was drawn too tight.
-	const camera = place(zoom < 1 ? widen(facecam, 1 / zoom) : facecam, source, height, { zoom: Math.max(1, zoom), x: design.facecamX, y: design.facecamY, rest: 1 });
+	const camera = place(zoom < 1 ? widen(facecam, 1 / zoom) : insideOf(facecam, source), source, height, { zoom: Math.max(1, zoom), x: design.facecamX, y: design.facecamY, rest: 1 });
 	// The two touch, so spare room ends up at the bottom, where the apps put their own text.
 	return [camera, game(HEIGHT - height, 0)];
 }

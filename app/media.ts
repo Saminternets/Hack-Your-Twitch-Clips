@@ -192,7 +192,8 @@ export async function exportShort(source: string, start: number, end: number, fo
 		// Without the frame rate, ffmpeg would round the times to 0.04 seconds. Setting it needs "-safe 0".
 		const shown = texts.map(({ seconds }, i) => `file ${i}.png\noption framerate 1000\nduration ${seconds.toFixed(3)}\n`);
 		writeFileSync(textList, `ffconcat version 1.0\n${shown.join("")}`);
-		const crop = ({ x, y, w, h }: Box) => `crop=iw*${w}:ih*${h}:iw*${x}:ih*${y}`;
+		// With color stored for every second pixel, crop would round places down to even pixels.
+		const crop = ({ x, y, w, h }: Box) => `format=yuv444p,crop=iw*${w}:ih*${h}:iw*${x}:ih*${y}`;
 		const cut = pieces.flatMap(({ box, height, inset }, i) => {
 			if (!inset) return [`[in${i}]${crop(box)},scale=${SHORT_WIDTH}:${height}:flags=lanczos,setsar=1[piece${i}]`];
 			const { place, behind } = inset;
@@ -200,7 +201,7 @@ export async function exportShort(source: string, start: number, end: number, fo
 			const [w, h] = [SHORT_WIDTH / 10, Math.round(height / 10)];
 			return [
 				`[in${i}]split[front${i}][back${i}]`,
-				`[back${i}]${crop(behind)},scale=${w + 36}:${h + 36}:flags=area,format=yuv444p,gblur=sigma=6,crop=${w}:${h}:18:18,scale=${SHORT_WIDTH}:${height}:flags=bilinear,setsar=1[blur${i}]`,
+				`[back${i}]${crop(behind)},scale=${w + 36}:${h + 36}:flags=area,gblur=sigma=6,crop=${w}:${h}:18:18,scale=${SHORT_WIDTH}:${height}:flags=bilinear,setsar=1[blur${i}]`,
 				`[front${i}]${crop(box)},scale=${place.w}:${place.h}:flags=lanczos,setsar=1[sharp${i}]`,
 				`[blur${i}][sharp${i}]overlay=${place.x}:${place.y}[piece${i}]`,
 			];
