@@ -23,8 +23,11 @@ type Decision = {
 	/** The last press this was decided about. Later ones become clips of their own. */
 	lastLine?: number;
 };
-type Review = { paths: Record<string, string>; clips: Record<string, Decision> };
-type Settings = { clipFolder: string; openWhenFinished: boolean };
+/** How a clip looks and sounds as a Short. Only the page reads it, apart from the exported file. */
+type Short = Record<string, unknown> & { file?: string };
+type Review = { paths: Record<string, string>; clips: Record<string, Decision>; shorts?: Record<string, Short> };
+/** `short` holds what is set once for every Short, such as where the facecam is. */
+type Settings = { clipFolder: string; openWhenFinished: boolean; short: Record<string, unknown> };
 
 /** One video file. OBS can split a recording into several. */
 export type Part = { path: string | null; found: boolean; startsAt: number };
@@ -40,6 +43,7 @@ export type Clip = {
 	file?: string;
 	/** Line of the newest press in the marker file. */
 	lastLine?: number;
+	short?: Short;
 };
 export type Recording = { id: string; startedAt: string; finished: boolean; parts: Part[]; clips: Clip[] };
 
@@ -79,7 +83,9 @@ export function load(id: string): Recording | null {
 		part === undefined ? [] : [{ id: clipId, part, presses: [], labels: [label ?? "Mark"], ...decision }],
 	);
 	const position = (clip: Clip) => (starts[clip.part] ?? 0) + (clip.presses[0] ?? clip.start);
-	const clips = [...pressed, ...added].sort((a, b) => position(a) - position(b));
+	const clips = [...pressed, ...added]
+		.sort((a, b) => position(a) - position(b))
+		.map((clip) => ({ ...clip, ...(review.shorts?.[clip.id] && { short: review.shorts[clip.id] }) }));
 	return {
 		id,
 		startedAt: start?.at ?? "",
@@ -152,6 +158,24 @@ export function recordSaved(id: string, clip: string, input: unknown, before: Cl
 	writeReview(id, review);
 }
 
+export function saveShort(id: string, clip: string, input: unknown): void {
+	const review = readReview(id);
+	const { file } = review.shorts?.[clip] ?? {};
+	review.shorts = { ...review.shorts, [clip]: { ...readObject(input), ...(file && { file }) } };
+	writeReview(id, review);
+}
+
+export function recordExported(id: string, clip: string, file: string): void {
+	const review = readReview(id);
+	review.shorts = { ...review.shorts, [clip]: { ...review.shorts?.[clip], file } };
+	writeReview(id, review);
+}
+
+function readObject(input: unknown): Record<string, unknown> {
+	if (typeof input !== "object" || input === null || Array.isArray(input)) throw new BadRequest("Expected an object.");
+	return input as Record<string, unknown>;
+}
+
 function readLastLine(input: unknown): { lastLine?: number } {
 	const { lastLine } = (input ?? {}) as Record<string, unknown>;
 	return Number.isInteger(lastLine) ? { lastLine: lastLine as number } : {};
@@ -180,13 +204,13 @@ export function savePath(id: string, part: number, path: string): void {
 export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 
 export function readSettings(): Settings {
-	const defaults = { clipFolder: join(homedir(), "Videos", "Stream clips"), openWhenFinished: true };
+	const defaults = { clipFolder: join(homedir(), "Videos", "Stream clips"), openWhenFinished: true, short: {} };
 	return existsSync(settingsFile) ? { ...defaults, ...JSON.parse(readFileSync(settingsFile, "utf8")) } : defaults;
 }
 
 export function saveSettings(input: unknown): void {
 	const settings = readSettings();
-	const { clipFolder: path, openWhenFinished = settings.openWhenFinished } = (input ?? {}) as Record<string, unknown>;
+	const { clipFolder: path, openWhenFinished = settings.openWhenFinished, short = settings.short } = (input ?? {}) as Record<string, unknown>;
 	const clipFolder = path === undefined ? settings.clipFolder : readPath({ path });
 	try {
 		mkdirSync(clipFolder, { recursive: true });
@@ -194,7 +218,7 @@ export function saveSettings(input: unknown): void {
 		throw new BadRequest("That folder can't be used. Check the drive and the path.");
 	}
 	mkdirSync(directory, { recursive: true });
-	writeJson(settingsFile, { clipFolder, openWhenFinished: openWhenFinished === true });
+	writeJson(settingsFile, { clipFolder, openWhenFinished: openWhenFinished === true, short: readObject(short) });
 }
 
 export function readPath(input: unknown): string {

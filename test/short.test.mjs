@@ -1,0 +1,291 @@
+// Makes Shorts in Chrome with Puppeteer, then checks the exported videos. Needs ffmpeg.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { after, afterEach, before, beforeEach, test } from "node:test";
+import { launchChrome, makeStream, mark, start, startReview, writeMarkers } from "./helpers.mjs";
+
+const folder = mkdtempSync(join(tmpdir(), "short-"));
+const video = join(folder, "stream.mkv");
+const clipFolder = join(folder, "clips");
+const RED = [255, 0, 0];
+const BLUE = [0, 0, 255];
+const BLACK = [0, 0, 0];
+let review;
+let browser;
+let page;
+let id;
+let errors;
+let count = 0;
+
+before(async () => {
+	makeStream(video, 120);
+	review = await startReview(folder);
+	browser = await launchChrome();
+});
+after(async () => {
+	await browser?.close();
+	review?.stop();
+});
+beforeEach(async () => {
+	id = `stream-${++count}`;
+	writeMarkers(folder, id, [start(video), mark("Funny", 30), mark("Big play", 90)]);
+	// Clips of 12 seconds, so exporting is quick. The mic talks 5 to 10 seconds into them.
+	for (const [clip, from] of [["1", 20], ["2", 80]]) await review.call(`recordings/${id}/clips/${clip}`, "PUT", { start: from, end: from + 12, status: "new" });
+	await review.call("settings", "PUT", { clipFolder, openWhenFinished: true, short: {} });
+	page = await browser.newPage();
+	await page.setViewport({ width: 1280, height: 900 });
+	errors = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+});
+afterEach(async () => {
+	await page.close();
+	assert.deepEqual(errors, []);
+});
+
+const text = (selector) => page.$eval(selector, (element) => element.textContent.trim());
+const open = async (clip = "1") => {
+	await page.goto(`${review.origin}/short.html#${id}/${clip}`);
+	await page.waitForFunction(() => !document.getElementById("export").disabled);
+};
+const set = (short) => review.call("settings", "PUT", { short });
+const FACECAM = { x: 20 / 640, y: 240 / 360, w: 160 / 640, h: 100 / 360 };
+const chooseRole = (track, role) => page.select(`#track-list label:nth-child(${track}) select`, role);
+const saved = async (clip = 0) => (await review.call(`recordings/${id}`)).body.clips[clip].short;
+const exported = async () => {
+	await page.keyboard.press("Escape");
+	await page.click("#export");
+	await page.waitForFunction(() => /^(Exported|Nothing)/.test(document.getElementById("exported").textContent));
+	const file = (await text("#exported")).replace("Exported as ", "");
+	assert.ok(existsSync(file), await text("#problem"));
+	return file;
+};
+const isColor = ([r, g, b], [wantR, wantG, wantB]) => Math.max(Math.abs(r - wantR), Math.abs(g - wantG), Math.abs(b - wantB)) < 40;
+/** The color of one pixel of an exported video. */
+const pixel = (file, seconds, x, y) => [
+	...execFileSync("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", file, "-frames:v", "1", "-vf", `format=rgb24,crop=1:1:${x}:${y}`, "-f", "rawvideo", "-"]),
+];
+const previewPixel = (x, y) =>
+	page.$eval("#picture", (canvas, px, py) => [...canvas.getContext("2d").getImageData((px * canvas.width) / 1080, (py * canvas.height) / 1920, 1, 1).data].slice(0, 3), x, y);
+/** How loud one tone is in a stretch of a video, in decibels. */
+const volume = (file, tone, from, to) => {
+	const { stderr } = spawnSync("ffmpeg", ["-ss", String(from), "-to", String(to), "-i", file, "-af", `bandpass=f=${tone}:width_type=h:w=100,volumedetect`, "-f", "null", "-"]);
+	return Number(/mean_volume: (-?[\d.]+)/.exec(stderr)[1]);
+};
+const MIC = 200;
+const GAME = 3000;
+
+test("a clip opens from the clip page, and going back returns to it", async () => {
+	await page.goto(`${review.origin}/#${id}/2`);
+	await page.waitForFunction(() => document.getElementById("loading").hidden);
+	await new Promise((done) => setTimeout(done, 600));
+	await page.keyboard.press("e");
+	await page.waitForSelector("#facecam[open]");
+	assert.equal(await text("#name"), "Big play, 0:01:30");
+	await page.click("#no-facecam");
+	await page.click("#back");
+	await page.waitForFunction(() => document.getElementById("start")?.textContent === "0:01:20");
+});
+
+test("the exported video is vertical, looks like the preview and is as loud as YouTube plays", async () => {
+	await open();
+	// Draw a box around the facecam, which is asked for once.
+	const frame = await (await page.$("#facecam-frame")).boundingBox();
+	const point = (x, y) => [frame.x + x * frame.width, frame.y + y * frame.height];
+	await page.mouse.move(...point(FACECAM.x, FACECAM.y));
+	await page.mouse.down();
+	await page.mouse.move(...point(FACECAM.x + FACECAM.w, FACECAM.y + FACECAM.h), { steps: 3 });
+	await page.mouse.up();
+	await page.click("#use-facecam");
+	await page.type("#title", "He did not just do that");
+	await page.keyboard.press("Tab");
+
+	const file = await exported();
+	assert.equal(basename(file), "2026-01-31 Funny 0-00-30 Short.mp4");
+	assert.equal(dirname(file), join(clipFolder, "Shorts"));
+	const { streams, format } = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file]));
+	assert.deepEqual(streams.map((s) => s.codec_type), ["video", "audio"]);
+	assert.deepEqual([streams[0].width, streams[0].height], [1080, 1920]);
+	assert.ok(Math.abs(format.duration - 12) < 0.1);
+
+	const { x, y } = await saved();
+	const edge = [x - 200, Math.round(y) + 2]; // On the title's black plate, between its two lines.
+	for (const [where, color] of [[[540, 100], RED], [[540, 1800], BLUE], [edge, BLACK]]) {
+		const inPreview = await previewPixel(...where);
+		const inFile = pixel(file, 2, ...where);
+		assert.ok(isColor(inPreview, color) && isColor(inFile, color), `${where}: ${inPreview} in the preview, ${inFile} in the file`);
+	}
+	assert.ok(isColor(pixel(file, 6, ...edge), BLUE), "The title should be gone after 5 seconds");
+
+	const { stderr } = spawnSync("ffmpeg", ["-i", file, "-af", "ebur128", "-f", "null", "-"]);
+	const loudness = Number([...String(stderr).matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)[1]);
+	assert.ok(Math.abs(loudness + 14) < 1.5, `${loudness} should be close to -14`);
+	assert.deepEqual(readdirSync(dirname(file)).length, 1);
+});
+
+test("mic and game have their own volume, and the game goes down while the mic talks", async () => {
+	await set({ facecam: FACECAM, roles: [] });
+	await open();
+	assert.equal(await page.$$eval("#sound .label", (all) => all.map((label) => label.textContent).join()), "Volume");
+	await chooseRole(2, "mic");
+	await chooseRole(3, "game");
+	// The first track has everything on it, so it has to stop playing.
+	assert.equal(await page.$eval("#track-list select", (select) => select.value), "off");
+	assert.equal(await page.$$eval("#sound .label", (all) => all.map((label) => label.textContent).join()), "Mic,Game,Lower the game while I talk");
+
+	const lowered = await exported();
+	const drop = volume(lowered, GAME, 1, 4) - volume(lowered, GAME, 6, 9);
+	assert.ok(Math.abs(drop - 8) < 1.5, `60% lower is 8 dB, not ${drop}`);
+
+	await page.$eval("#sound .sc-slider:nth-child(1) input", (input) => {
+		input.value = "0";
+		input.dispatchEvent(new Event("input"));
+		input.dispatchEvent(new Event("change"));
+	});
+	const noMic = await exported();
+	assert.ok(volume(lowered, MIC, 6, 9) - volume(noMic, MIC, 6, 9) > 30);
+	assert.notEqual(noMic, lowered);
+});
+
+test("a mic's steady hiss doesn't count as talking", async () => {
+	await open();
+	const talking = await page.evaluate(async () => {
+		const { talkingCurve } = await import("./mix.js");
+		// Hiss at -38 dB, first alone and then with someone talking from 2 to 3 seconds.
+		const share = (loudness) => {
+			const mic = new AudioBuffer({ length: 6 * 48_000, sampleRate: 48_000 });
+			const samples = mic.getChannelData(0);
+			for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (i >= 96_000 && i < 144_000 ? loudness : 0.022);
+			const curve = talkingCurve([mic]).getChannelData(0);
+			return [curve[1 * 8000], curve[2.5 * 8000], curve[5 * 8000]];
+		};
+		return [share(0.022), share(0.3)];
+	});
+	assert.deepEqual(talking, [[0, 0, 0], [0, 1, 0]]);
+});
+
+test("a very long word stays inside the clear area", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.type("#title", "Nooooooooooooooooooooooooooooooooooooo");
+	const [left, width] = await page.$eval("#title-handle", ({ style }) => [style.left, style.width].map(Number.parseFloat));
+	assert.ok(left - width / 2 >= 15 && left + width / 2 <= 85, `${width}% wide around ${left}%`);
+	// An ordinary long word gets smaller instead of being broken.
+	const lines = await page.evaluate(async () => {
+		const { placeTitle } = await import("./frame.js");
+		return placeTitle(document.createElement("canvas").getContext("2d"), { title: "Unbelievable!", style: "plate", x: 540, y: 700 }).lines;
+	});
+	assert.deepEqual(lines, ["Unbelievable!"]);
+});
+
+test("the shortcuts work after moving a slider and after leaving the title", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.focus("#game-x");
+	await page.keyboard.press("Space");
+	await page.waitForFunction(() => document.getElementById("play").textContent === "Pause");
+	await page.keyboard.press("Space");
+	await page.click("#title");
+	await page.keyboard.type("Hey");
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("e");
+	assert.equal(await page.$eval("#title", (field) => field.value), "Hey");
+	await page.waitForFunction(() => /^Exported/.test(document.getElementById("exported").textContent));
+});
+
+test("choosing the facecam shows which part will be used", async () => {
+	await open();
+	const shape = (name) => page.$eval(name, (element) => element.getBoundingClientRect().toJSON());
+	await page.waitForSelector("#facecam[open]");
+	const [box, part] = [await shape("#facecam-box"), await shape("#facecam-part")];
+	assert.ok(Math.abs(part.width / part.height - 1080 / 640) < 0.02);
+	assert.ok(part.top >= box.top - 1 && part.bottom <= box.bottom + 1 && part.left >= box.left - 1 && part.right <= box.right + 1);
+});
+
+test("the sound plays in step with the picture", async () => {
+	await set({ facecam: FACECAM, roles: ["off", "mic", "game"] });
+	await page.evaluateOnNewDocument(() => {
+		window.started = [];
+		const original = AudioBufferSourceNode.prototype.start;
+		AudioBufferSourceNode.prototype.start = function (when, offset) {
+			window.started.push(offset - (document.getElementById("video").currentTime - window.clipOffset));
+			return original.call(this, when, offset);
+		};
+	});
+	await open();
+	await page.evaluate(() => (window.clipOffset = document.getElementById("video").currentTime));
+	await page.$eval("#position", (input) => {
+		input.value = "7";
+		input.dispatchEvent(new Event("input"));
+	});
+	await page.click("#play");
+	await page.waitForFunction(() => window.started.length && document.getElementById("now").textContent === "0:08");
+	assert.ok((await page.evaluate(() => window.started)).every((late) => Math.abs(late) < 0.1));
+	await page.waitForFunction(() => document.getElementById("play").textContent === "Play");
+	assert.equal(await text("#now"), "0:12");
+});
+
+test("the title can't be put where YouTube and Instagram cover it", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.type("#title", "Watch this");
+	const box = await (await page.$("#title-handle")).boundingBox();
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + 600, box.y + 900, { steps: 4 });
+	assert.equal(await page.$eval("#clear-area", (area) => area.hidden), false);
+	await page.mouse.up();
+	const inside = () =>
+		page.evaluate(() => {
+			const [title, clear] = ["title-handle", "clear-area"].map((name) => {
+				const element = document.getElementById(name);
+				element.hidden = false;
+				return element.getBoundingClientRect();
+			});
+			return title.left >= clear.left - 1 && title.right <= clear.right + 1 && title.top >= clear.top - 1 && title.bottom <= clear.bottom + 1;
+		});
+	assert.equal(await inside(), true);
+	const { y } = await saved();
+	await page.keyboard.press("ArrowUp");
+	assert.equal(await inside(), true);
+	await page.waitForNetworkIdle();
+	assert.equal((await saved()).y, y - 30);
+});
+
+test("the layout, style and sound carry over to the next Short, and the title doesn't", async () => {
+	await set({ facecam: FACECAM });
+	await open();
+	await page.type("#title", "Only for this one");
+	await page.click('[data-style="red"]');
+	await page.click('[data-layout="game"]');
+	await page.waitForNetworkIdle();
+	await open("2");
+	await page.reload();
+	await page.waitForFunction(() => !document.getElementById("export").disabled);
+	assert.equal(await page.$eval("#title", (field) => field.value), "");
+	assert.deepEqual(await page.$$eval("[aria-pressed=true]", (all) => all.map((button) => button.textContent)), ["Red", "Game only"]);
+	await page.goto("about:blank");
+	await open("1");
+	assert.equal(await page.$eval("#title", (field) => field.value), "Only for this one");
+});
+
+test("the server only accepts a sensible layout", async () => {
+	const send = async (pieces, mix = new Blob(["RIFF"])) => {
+		const form = new FormData();
+		form.set("pieces", typeof pieces === "string" ? pieces : JSON.stringify(pieces));
+		if (mix) form.set("mix", mix);
+		const response = await fetch(`${review.origin}/api/recordings/${id}/clips/1/short`, { method: "POST", headers: { origin: review.origin }, body: form });
+		return response.status;
+	};
+	const whole = { x: 0, y: 0, w: 1, h: 1 };
+	assert.equal(await send("nonsense"), 400);
+	assert.equal(await send([]), 400);
+	assert.equal(await send([null]), 400);
+	assert.equal(await send([{ box: { ...whole, x: "0,movie=secret.mp4" }, height: 1920 }]), 400);
+	assert.equal(await send([{ box: { ...whole, x: 0.5 }, height: 1920 }]), 400);
+	assert.equal(await send([{ box: whole, height: 1000 }]), 400);
+	assert.equal(await send([{ box: whole, height: 1920 }], null), 400);
+	assert.equal((await review.call(`recordings/${id}/parts/0/sound?track=9`)).status, 404);
+});

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width" />
+		<title>Make a Short</title>
+		<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23e5142b'/%3E%3Cpath d='M16 7l10 10v7L16 14 6 24v-7Z' fill='white'/%3E%3C/svg%3E" />
+		<link rel="stylesheet" href="design/tokens.css" />
+		<link rel="stylesheet" href="design/bundle.css" />
+		<link rel="stylesheet" href="short.css" />
+	</head>
+	<body class="sc-app">
+		<header>
+			<h1 class="title" id="name">Opening the clip</h1>
+			<a class="sc-btn sc-btn-quiet" id="back" href="/">Back to clips</a>
+			<button class="sc-btn sc-btn-main" id="export" disabled>Export Short <kbd>E</kbd></button>
+		</header>
+		<div id="problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
+
+		<main id="editor" hidden>
+			<section>
+				<h2 class="heading"><label for="title">Title</label></h2>
+				<textarea class="sc-field" id="title" rows="2" maxlength="120" placeholder="What makes this worth watching?"></textarea>
+				<p class="label">Style</p>
+				<div class="choices" id="styles">
+					<button class="sc-btn" data-style="plate">Plate</button>
+					<button class="sc-btn" data-style="outline">Outline</button>
+					<button class="sc-btn" data-style="red">Red</button>
+				</div>
+				<label class="label" for="title-seconds">On screen</label>
+				<select class="sc-field" id="title-seconds">
+					<option value="3">First 3 seconds</option>
+					<option value="5">First 5 seconds</option>
+					<option value="0">The whole clip</option>
+				</select>
+				<p class="sc-muted small">Drag the title in the picture, or select it and use the arrow keys. It stays inside the area that YouTube and Instagram don't cover.</p>
+			</section>
+
+			<section class="middle">
+				<div class="frame" id="frame">
+					<canvas id="picture" width="720" height="1280"></canvas>
+					<div id="clear-area" hidden></div>
+					<button id="title-handle" aria-label="Move the title" hidden></button>
+					<p id="loading" role="status">Loading the clip</p>
+				</div>
+				<div class="player">
+					<button class="sc-btn" id="play" disabled>Play</button>
+					<input type="range" id="position" min="0" max="1" step="0.05" value="0" aria-label="Position in the clip" />
+					<span class="sc-time" id="now">0:00</span>
+				</div>
+				<video id="video" muted playsinline hidden></video>
+			</section>
+
+			<section>
+				<h2 class="heading">Layout</h2>
+				<div class="choices" id="layouts">
+					<button class="sc-btn" data-layout="facecam">Facecam on top</button>
+					<button class="sc-btn" data-layout="game">Game only</button>
+				</div>
+				<label class="sc-slider"><span class="label">Move the game sideways</span><output></output><input type="range" id="game-x" min="0" max="100" step="1" /></label>
+				<button class="sc-btn sc-btn-quiet" id="move-facecam">Change where the facecam is</button>
+
+				<h2 class="heading">Sound</h2>
+				<div class="sc-sound" id="sound"></div>
+				<details id="tracks">
+					<summary class="label">Audio tracks</summary>
+					<p class="sc-muted small">Say what OBS records on each track. It is remembered for every clip.</p>
+					<div id="track-list"></div>
+				</details>
+
+				<h2 class="heading">Export</h2>
+				<p id="length"></p>
+				<p class="sc-muted small" id="exported" role="status">One vertical video, 1080 x 1920, for both Shorts and Reels.</p>
+			</section>
+		</main>
+
+		<dialog id="facecam" class="sc-app" aria-labelledby="facecam-heading">
+			<h2 class="heading" id="facecam-heading">Where is your facecam?</h2>
+			<p>Drag a box around it. You only do this once, and every Short uses it. The bright part is what shows.</p>
+			<div id="facecam-picture">
+				<canvas id="facecam-frame"></canvas>
+				<div id="facecam-part"></div>
+				<div id="facecam-box" tabindex="0" role="group" aria-label="Facecam box. Arrow keys move it, Shift with the arrow keys changes its size."></div>
+			</div>
+			<div class="buttons">
+				<button class="sc-btn" id="no-facecam">No facecam here</button>
+				<button class="sc-btn sc-btn-main" id="use-facecam">Use this box</button>
+			</div>
+		</dialog>
+		<script type="module" src="short.js"></script>
+	</body>
+</html>

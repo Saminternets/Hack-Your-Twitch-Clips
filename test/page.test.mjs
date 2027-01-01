@@ -4,8 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import puppeteer from "puppeteer";
-import { makeVideo, mark, start, startReview, writeMarkers } from "./helpers.mjs";
+import { launchChrome, makeVideo, mark, start, startReview, writeMarkers } from "./helpers.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "page-"));
 const video = join(folder, "stream.mkv");
@@ -19,7 +18,7 @@ let count = 0;
 before(async () => {
 	makeVideo(video, 400);
 	review = await startReview(folder);
-	browser = await puppeteer.launch({ args: process.env.CI || process.getuid?.() === 0 ? ["--no-sandbox"] : [] });
+	browser = await launchChrome();
 });
 after(async () => {
 	await browser?.close();

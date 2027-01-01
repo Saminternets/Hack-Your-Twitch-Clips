@@ -2,8 +2,8 @@ import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
-import { cleanCache, duration, FfmpegMissing, hasVideo, peaks, preview, previewFile, saveClip, thumbnail } from "./media.ts";
-import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordSaved, saveDecision, savePath, saveSettings } from "./recordings.ts";
+import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, type Short, sound, thumbnail } from "./media.ts";
+import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
 
 const FIRST_PORT = Number(process.env.PORT) || 4710;
 const PORTS_TO_TRY = 10;
@@ -12,12 +12,16 @@ let hosts: string[] = [];
 /** Seconds of video on each side of a clip, so its ends can be dragged outwards. The page uses the same number. */
 const MARGIN = 30;
 const MAX_PREVIEW = 900;
+/** Enough for the sound of a clip as long as a preview can be. */
+const MAX_UPLOAD = 200e6;
+const SHORT_HEIGHT = 1920;
 const TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".css": "text/css; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
 	".woff2": "font/woff2",
 	".mp4": "video/mp4",
+	".wav": "audio/wav",
 	".jpg": "image/jpeg",
 };
 
@@ -107,6 +111,17 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 
 	if (kind !== "clips") throw new NotFound("Not found");
 	const clip = findClip(id, item);
+	if (action === "short") {
+		if (req.method === "PUT") saveShort(id, item, await body(req));
+		else if (req.method === "POST") {
+			const short = await readShort(req);
+			const { start, end, part } = clip;
+			const name = `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
+			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, join(readSettings().clipFolder, "Shorts"), name, short);
+			recordExported(id, item, file);
+		} else throw new NotFound("Not found");
+		return json(res, 200, findClip(id, item));
+	}
 	if (req.method === "PUT") {
 		saveDecision(id, item, await body(req));
 		return json(res, 200, findClip(id, item));
@@ -128,6 +143,12 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 async function sendMedia(req: IncomingMessage, res: ServerResponse, url: URL, source: string, action = ""): Promise<void> {
 	const from = Math.max(0, number(url, "from") ?? 0);
 	if (action === "thumbnail") return sendFile(req, res, await thumbnail(source, from));
+	if (action === "sound") {
+		const track = number(url, "track") ?? 0;
+		if (!Number.isInteger(track) || track < 0 || track >= (await lengthAndTracks(source)).tracks) throw new NotFound("There is no such audio track.");
+		const end = Math.min(number(url, "to") ?? from + 60, from + MAX_PREVIEW);
+		return sendFile(req, res, await sound(source, track, from, end));
+	}
 	if (action !== "preview") throw new NotFound("Not found");
 	const to = Math.min(number(url, "to") ?? from + 60, from + MAX_PREVIEW);
 	const ready = await preview(source, from, to, !url.searchParams.has("later"));
@@ -163,11 +184,12 @@ function summary(id: string) {
 
 async function details(id: string) {
 	const recording = load(id)!;
-	const lengths = await Promise.all(recording.parts.map((p) => (p.found ? duration(p.path!) : null)));
-	const parts = recording.parts.map((part, i) => ({ ...part, length: lengths[i] }));
+	const parts = await Promise.all(
+		recording.parts.map(async (part) => ({ ...part, ...(part.found ? await lengthAndTracks(part.path!) : { length: null, tracks: 0 }) })),
+	);
 	// A press near the end leaves less than the usual time after it.
 	const clips = recording.clips.map((clip) => {
-		const length = lengths[clip.part];
+		const length = parts[clip.part]?.length;
 		return length && clip.start < length ? { ...clip, end: Math.min(clip.end, length) } : clip;
 	});
 	return { ...recording, clips, parts };
@@ -189,6 +211,48 @@ async function body(req: IncomingMessage): Promise<unknown> {
 	} catch {
 		throw new BadRequest("That isn't valid JSON.");
 	}
+}
+
+/** Reads an export: how to cut the picture, the sound mix, and the title as an image. */
+async function readShort(req: IncomingMessage): Promise<Short> {
+	if (!(Number(req.headers["content-length"]) <= MAX_UPLOAD)) throw new BadRequest("This clip is too long to export as a Short.");
+	const chunks: Buffer[] = [];
+	for await (const chunk of req) chunks.push(chunk as Buffer);
+	const form = await new Response(Buffer.concat(chunks), { headers: { "content-type": req.headers["content-type"] ?? "" } })
+		.formData()
+		.catch(() => {
+			throw new BadRequest("The export couldn't be read.");
+		});
+	const bytes = async (name: string) => {
+		const file = form.get(name);
+		return file instanceof Blob ? new Uint8Array(await file.arrayBuffer()) : null;
+	};
+	const mix = await bytes("mix");
+	const image = await bytes("title");
+	const seconds = Number(form.get("titleSeconds"));
+	if (!mix || (image && !(seconds > 0))) throw new BadRequest("The export is missing something.");
+	return { pieces: readPieces(String(form.get("pieces"))), mix, title: image && { image, seconds } };
+}
+
+/** These numbers go into ffmpeg's filters, so nothing but sensible numbers gets through. */
+function readPieces(text: string): Short["pieces"] {
+	const problem = new BadRequest("The layout isn't valid.");
+	let input: unknown;
+	try {
+		input = JSON.parse(text);
+	} catch {
+		throw problem;
+	}
+	if (!Array.isArray(input) || !input.length) throw problem;
+	const pieces = input.map((piece) => {
+		const { x, y, w, h } = (piece?.box ?? {}) as Box;
+		const isShare = (value: unknown) => typeof value === "number" && value >= 0 && value <= 1;
+		const fits = [x, y, w, h].every(isShare) && w > 0.01 && h > 0.01 && x + w <= 1.0001 && y + h <= 1.0001;
+		if (!fits || !Number.isInteger(piece.height) || piece.height < 2 || piece.height % 2) throw problem;
+		return { box: { x, y, w, h }, height: piece.height as number };
+	});
+	if (pieces.reduce((sum, piece) => sum + piece.height, 0) !== SHORT_HEIGHT) throw problem;
+	return pieces;
 }
 
 function json(res: ServerResponse, status: number, data: unknown): void {

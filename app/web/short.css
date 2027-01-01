@@ -1,0 +1,39 @@
+/* Layout for the page that makes Shorts. Colors, type and components come from design/. */
+body { min-height: 100vh; margin: 0; padding: var(--space-8); }
+[hidden] { display: none !important; }
+header { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-6); }
+header h1 { flex: 1; }
+a.sc-btn { text-decoration: none; }
+#problem { margin-bottom: var(--space-6); }
+
+#editor { display: grid; grid-template-columns: minmax(260px, 1fr) auto minmax(300px, 1fr); gap: var(--space-8); align-items: start; }
+#editor section { display: grid; gap: var(--space-3); justify-items: start; }
+#editor section > .sc-slider, #sound, #tracks { width: 100%; }
+#editor .heading:not(:first-child) { margin-top: var(--space-6); }
+.choices { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+#move-facecam { padding: 0; }
+
+/* The frame is 1080 x 1920 whatever its size on screen. */
+.frame { position: relative; height: clamp(420px, calc(100vh - 210px), 860px); aspect-ratio: 9 / 16; background: var(--field); }
+#picture { display: block; width: 100%; height: 100%; }
+.sc-app #loading { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-4); text-align: center; background: var(--field); }
+#clear-area { position: absolute; left: 15%; right: 15%; top: 15%; bottom: 35%; border: 2px dashed var(--white); pointer-events: none; }
+#title-handle { position: absolute; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; transform: translate(-50%, -50%); }
+#title-handle:active { cursor: grabbing; }
+.middle .player { display: flex; align-items: center; gap: var(--space-3); width: 100%; }
+#play { min-width: 84px; }
+#position { flex: 1; min-width: 0; accent-color: var(--white); }
+
+summary { cursor: pointer; }
+#track-list { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+#track-list label { display: grid; grid-template-columns: 80px 1fr; align-items: center; }
+#exported { overflow-wrap: anywhere; }
+
+dialog { width: min(960px, 90vw); padding: var(--space-6); border: 2px solid var(--line); border-radius: var(--radius-control); }
+dialog.sc-app { background: var(--panel); }
+dialog::backdrop { background: rgb(0 0 0 / .7); }
+dialog .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); }
+#facecam-picture { position: relative; overflow: hidden; margin: var(--space-4) 0; cursor: crosshair; touch-action: none; user-select: none; }
+#facecam-frame { display: block; width: 100%; }
+#facecam-part { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .6); }
+#facecam-box { position: absolute; border: 3px solid var(--white); box-shadow: 0 0 0 2px var(--black), inset 0 0 0 2px var(--black); }
