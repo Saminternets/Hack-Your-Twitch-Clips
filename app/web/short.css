@@ -11,7 +11,7 @@ a.sc-btn { text-decoration: none; }
 #editor section > .sc-slider, #sound, #tracks { width: 100%; }
 #editor .heading:not(:first-child) { margin-top: var(--space-6); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-#move-facecam { padding: 0; }
+#move-facecam, #reset-sizes { padding: 0; }
 
 /* The frame is 1080 x 1920 whatever its size on screen. */
 .frame { position: relative; height: clamp(420px, calc(100vh - 210px), 860px); aspect-ratio: 9 / 16; background: var(--field); }
@@ -19,6 +19,8 @@ a.sc-btn { text-decoration: none; }
 .sc-app #loading { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-4); text-align: center; background: var(--field); }
 #clear-area { position: absolute; left: 15%; right: 15%; top: 15%; bottom: 35%; border: 2px dashed var(--white); pointer-events: none; }
 .handle { position: absolute; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; transform: translate(-50%, -50%); }
+#facecam-area, #game-area { left: 0; width: 100%; transform: none; }
+#facecam-area:focus-visible, #game-area:focus-visible { outline-offset: -3px; }
 .handle:active { cursor: grabbing; }
 .middle .player { display: flex; align-items: center; gap: var(--space-3); width: 100%; }
 #play { min-width: 84px; }
@@ -41,5 +43,4 @@ dialog::backdrop { background: rgb(0 0 0 / .7); }
 dialog .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); }
 #facecam-picture { position: relative; overflow: hidden; margin: var(--space-4) 0; cursor: crosshair; touch-action: none; user-select: none; }
 #facecam-frame { display: block; width: 100%; }
-#facecam-part { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / .6); }
-#facecam-box { position: absolute; border: 3px solid var(--white); box-shadow: 0 0 0 2px var(--black), inset 0 0 0 2px var(--black); }
+#facecam-box { position: absolute; border: 3px solid var(--white); box-shadow: 0 0 0 2px var(--black), inset 0 0 0 2px var(--black), 0 0 0 9999px rgb(0 0 0 / .6); }

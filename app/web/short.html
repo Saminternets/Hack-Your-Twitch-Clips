@@ -51,6 +51,8 @@
 			<section class="middle">
 				<div class="frame" id="frame">
 					<canvas id="picture" width="720" height="1280"></canvas>
+					<button class="handle" id="facecam-area" aria-label="Move the facecam picture"></button>
+					<button class="handle" id="game-area" aria-label="Move the game picture"></button>
 					<div id="clear-area" hidden></div>
 					<button class="handle" id="title-handle" aria-label="Move the title" hidden></button>
 					<button class="handle" id="caption-handle" aria-label="Move the captions" hidden></button>
@@ -70,8 +72,15 @@
 					<button class="sc-btn" data-layout="facecam">Facecam on top</button>
 					<button class="sc-btn" data-layout="game">Game only</button>
 				</div>
+				<label class="sc-slider for-facecam"><span class="label">Facecam size</span><output></output><input type="range" id="facecam-size" min="15" max="65" step="1" /></label>
+				<label class="sc-slider for-facecam"><span class="label">Zoom the facecam</span><output></output><input type="range" id="facecam-zoom" min="50" max="300" step="5" /></label>
+				<label class="sc-slider"><span class="label">Zoom the game</span><output></output><input type="range" id="game-zoom" min="100" max="350" step="5" /></label>
 				<label class="sc-slider"><span class="label">Move the game sideways</span><output></output><input type="range" id="game-x" min="0" max="100" step="1" /></label>
-				<button class="sc-btn sc-btn-quiet" id="move-facecam">Change where the facecam is</button>
+				<p class="sc-muted small">You can also drag the facecam or the game in the picture. Zoomed in, they move to show another part.</p>
+				<div class="choices">
+					<button class="sc-btn sc-btn-quiet" id="reset-sizes">Reset sizes</button>
+					<button class="sc-btn sc-btn-quiet for-facecam" id="move-facecam">Change where the facecam is</button>
+				</div>
 
 				<h2 class="heading">Sound</h2>
 				<div class="sc-sound" id="sound"></div>
@@ -89,10 +98,9 @@
 
 		<dialog id="facecam" class="sc-app" aria-labelledby="facecam-heading">
 			<h2 class="heading" id="facecam-heading">Where is your facecam?</h2>
-			<p>Drag a box around it. You only do this once, and every Short uses it. The bright part is what shows.</p>
+			<p>Drag a box around the whole camera picture, not only your face. You only do this once, and every Short uses it.</p>
 			<div id="facecam-picture">
 				<canvas id="facecam-frame"></canvas>
-				<div id="facecam-part"></div>
 				<div id="facecam-box" tabindex="0" role="group" aria-label="Facecam box. Arrow keys move it, Shift with the arrow keys changes its size."></div>
 			</div>
 			<div class="buttons">

@@ -195,13 +195,129 @@ test("the shortcuts work after moving a slider and after leaving the title", asy
 	await page.waitForFunction(() => /^Exported/.test(document.getElementById("exported").textContent));
 });
 
-test("choosing the facecam shows which part will be used", async () => {
+const slide = (name, value) =>
+	page.$eval(`#${name}`, (input, wanted) => {
+		input.value = String(wanted);
+		input.dispatchEvent(new Event("input"));
+		input.dispatchEvent(new Event("change"));
+	}, value);
+const GREEN = [0, 255, 0];
+const YELLOW = [255, 255, 0];
+/** A 1280 x 720 stream like a real one: a 4:3 camera in the bottom right corner, red with a green right edge, and a yellow left edge on the game. */
+const CAMERA = { x: 1048 / 1280, y: 546 / 720, w: 232 / 1280, h: 174 / 720 };
+const openCamera = async (short = {}) => {
+	const file = join(folder, "camera.mkv");
+	if (!existsSync(file)) {
+		const boxes = [[0, 0, 64, 720, "yellow"], [1048, 546, 232, 174, "red"], [1256, 546, 24, 174, "lime"]].map(([x, y, w, h, color]) => `drawbox=${x}:${y}:${w}:${h}:${color}:fill`);
+		execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=blue:s=1280x720:r=30,format=rgb24,${boxes}`, "-f", "lavfi", "-i", "sine", "-t", "40", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file]);
+	}
+	id = `camera-${++count}`;
+	writeMarkers(folder, id, [start(file), mark("Funny", 20)]);
+	await review.call(`recordings/${id}/clips/1`, "PUT", { start: 18, end: 21, status: "new" });
+	await set({ facecam: CAMERA, ...short });
 	await open();
-	const shape = (name) => page.$eval(name, (element) => element.getBoundingClientRect().toJSON());
-	await page.waitForSelector("#facecam[open]");
-	const [box, part] = [await shape("#facecam-box"), await shape("#facecam-part")];
-	assert.ok(Math.abs(part.width / part.height - 1080 / 640) < 0.02);
-	assert.ok(part.top >= box.top - 1 && part.bottom <= box.bottom + 1 && part.left >= box.left - 1 && part.right <= box.right + 1);
+};
+/** Checks that the preview and the exported video have the same color everywhere on a grid. */
+const looksTheSame = async () => {
+	const inPreview = await page.$eval("#picture", (canvas) => {
+		const { data, width } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+		return Array.from({ length: 32 * 18 }, (_, i) => {
+			const start = ((Math.floor(i / 18) * 40 + 20) * width + (i % 18) * 40 + 20) * 4;
+			return [...data.slice(start, start + 3)];
+		});
+	});
+	const file = await exported();
+	const inFile = execFileSync("ffmpeg", ["-v", "error", "-ss", "1", "-i", file, "-frames:v", "1", "-vf", "scale=720:1280:flags=area,format=rgb24", "-f", "rawvideo", "-"], { maxBuffer: 4_000_000 });
+	const different = inPreview.flatMap((color, i) => {
+		const [x, y] = [(i % 18) * 40 + 20, Math.floor(i / 18) * 40 + 20];
+		const start = (y * 720 + x) * 3;
+		const other = inFile.subarray(start, start + 3);
+		return isColor(color, other) ? [] : [`${x},${y}: ${color} and ${[...other]}`];
+	});
+	assert.ok(different.length < 6, `${different.length} of 576 points differ: ${different.join("; ")}`); // Right on an edge, one pixel makes a difference.
+};
+
+test("all of a 4:3 facecam shows, and most of the game", async () => {
+	await openCamera();
+	// The facecam is 614 tall and 818 wide, in the middle. Its green right edge is not cut off.
+	assert.ok(isColor(await previewPixel(150, 300), RED));
+	assert.ok(isColor(await previewPixel(930, 300), GREEN));
+	// At 140% the game is 850 tall, straight under the facecam.
+	assert.ok(isColor(await previewPixel(540, 640), BLUE) && isColor(await previewPixel(540, 1400), BLUE));
+	await looksTheSame();
+});
+
+test("the facecam and the game can each be made larger, smaller and zoomed, and the export follows", async () => {
+	await openCamera();
+	await slide("game-zoom", 100);
+	assert.ok(isColor(await previewPixel(20, 900), YELLOW), "The whole game should show, up to its left edge");
+	assert.equal(await page.$eval("#game-zoom", (input) => input.previousElementSibling.textContent), "Whole game");
+	await slide("facecam-size", 55);
+	assert.ok(isColor(await previewPixel(100, 900), RED), "The facecam should reach past the middle");
+	await looksTheSame();
+
+	await slide("facecam-zoom", 60);
+	assert.ok(isColor(await previewPixel(540, 200), BLUE), "Zooming out past the box should show the game around it");
+	await slide("facecam-zoom", 250);
+	assert.ok(!isColor(await previewPixel(1070, 500), GREEN), "Zooming in should cut off the edge");
+	await slide("game-zoom", 350);
+	await slide("facecam-size", 15);
+	await looksTheSame();
+
+	await page.click('[data-layout="game"]');
+	await slide("game-zoom", 100);
+	await looksTheSame();
+	await page.waitForNetworkIdle();
+	assert.equal((await saved()).gameZoom, 1);
+	await page.click('[data-layout="facecam"]');
+	await page.click("#reset-sizes");
+	await page.waitForNetworkIdle();
+	const { facecamSize, facecamZoom, gameZoom } = await saved();
+	assert.deepEqual([facecamSize, facecamZoom, gameZoom], [0.32, 1, 1.4]);
+});
+
+test("dragging a picture or using the arrow keys shows another part of it", async () => {
+	await openCamera();
+	await slide("facecam-zoom", 200);
+	const drag = async (name, x, y) => {
+		const box = await (await page.$(name)).boundingBox();
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(box.x + box.width / 2 + x, box.y + box.height / 2 + y, { steps: 4 });
+		await page.mouse.up();
+		await page.waitForNetworkIdle();
+	};
+	await drag("#facecam-area", -800, 0);
+	assert.ok(isColor(await previewPixel(1060, 300), GREEN), "The right edge of the facecam should have come in");
+	assert.equal((await saved()).facecamX, 1);
+	await drag("#game-area", 30, 0);
+	const { gameX } = await saved();
+	const scale = 1080 / (await (await page.$("#frame")).boundingBox()).width;
+	assert.ok(Math.abs(gameX - (0.5 - (30 * scale) / (1080 * 0.4))) < 0.02, `The game should follow the pointer, but is at ${gameX}`);
+	await drag("#game-area", 800, 0);
+	assert.ok(isColor(await previewPixel(20, 900), YELLOW));
+	await page.focus("#game-area");
+	await page.keyboard.press("ArrowLeft");
+	await page.waitForNetworkIdle();
+	assert.ok((await saved()).gameX > 0);
+	await looksTheSame();
+});
+
+test("a Short made before there were sizes opens with all of the facecam", async () => {
+	await openCamera({ last: { layout: "facecam", gameX: 0.92 } });
+	assert.ok(isColor(await previewPixel(930, 300), GREEN));
+	assert.equal(await page.$eval("#game-x", (input) => input.value), "92");
+});
+
+test("drawing a new facecam box shows all of it again", async () => {
+	await openCamera({ last: { facecamZoom: 2, facecamX: 0 } });
+	await page.click("#move-facecam");
+	await page.focus("#facecam-box");
+	await page.keyboard.press("ArrowLeft");
+	await page.click("#use-facecam");
+	await page.waitForNetworkIdle();
+	const { facecamZoom, facecamX } = await saved();
+	assert.deepEqual([facecamZoom, facecamX], [1, 0.5]);
 });
 
 test("the sound plays in step with the picture", async () => {
@@ -286,6 +402,12 @@ test("the server only accepts a sensible layout", async () => {
 	assert.equal(await send([{ box: { ...whole, x: "0,movie=secret.mp4" }, height: 1920 }]), 400);
 	assert.equal(await send([{ box: { ...whole, x: 0.5 }, height: 1920 }]), 400);
 	assert.equal(await send([{ box: whole, height: 1000 }]), 400);
+	const inset = (place, behind = whole) => send([{ box: whole, height: 1920, place, behind }]);
+	assert.equal(await inset({ x: 0, y: 0, w: "2,movie=secret.mp4", h: 2 }), 400);
+	assert.equal(await inset({ x: 2, y: 0, w: 1080, h: 608 }), 400);
+	assert.equal(await inset({ x: 0, y: 1400, w: 1080, h: 608 }), 400);
+	assert.equal(await inset({ x: 0, y: 0, w: 1079, h: 608 }), 400);
+	assert.equal(await inset({ x: 0, y: 0, w: 1080, h: 608 }, null), 400);
 	assert.equal(await send([{ box: whole, height: 1920 }], null), 400);
 	assert.equal((await review.call(`recordings/${id}/parts/0/sound?track=9`)).status, 404);
 });

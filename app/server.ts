@@ -2,7 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
-import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, type Short, sound, thumbnail } from "./media.ts";
+import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
 import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
 import { listen, speechStatus } from "./speech.ts";
 
@@ -265,12 +265,25 @@ function readPieces(text: string): Short["pieces"] {
 		throw problem;
 	}
 	if (!Array.isArray(input) || !input.length) throw problem;
+	const readBox = (value: unknown): Box => {
+		const { x, y, w, h } = (value ?? {}) as Box;
+		const isShare = (share: unknown) => typeof share === "number" && share >= 0 && share <= 1;
+		if (![x, y, w, h].every(isShare) || w < 0.01 || h < 0.01 || x + w > 1.0001 || y + h > 1.0001) throw problem;
+		return { x, y, w, h };
+	};
+	/** Video stores color for every second pixel, so sizes and places have to be even. */
+	const isEven = (value: unknown, least: number) => Number.isInteger(value) && (value as number) >= least && (value as number) % 2 === 0;
+	const readPlace = (value: unknown, height: number): Box => {
+		const { x, y, w, h } = (value ?? {}) as Box;
+		if (!isEven(x, 0) || !isEven(y, 0) || !isEven(w, 2) || !isEven(h, 2) || x + w > SHORT_WIDTH || y + h > height) throw problem;
+		return { x, y, w, h };
+	};
 	const pieces = input.map((piece) => {
-		const { x, y, w, h } = (piece?.box ?? {}) as Box;
-		const isShare = (value: unknown) => typeof value === "number" && value >= 0 && value <= 1;
-		const fits = [x, y, w, h].every(isShare) && w > 0.01 && h > 0.01 && x + w <= 1.0001 && y + h <= 1.0001;
-		if (!fits || !Number.isInteger(piece.height) || piece.height < 2 || piece.height % 2) throw problem;
-		return { box: { x, y, w, h }, height: piece.height as number };
+		const box = readBox(piece?.box);
+		const height = piece.height as number;
+		if (!isEven(height, 2)) throw problem;
+		if (piece.place === undefined) return { box, height };
+		return { box, height, inset: { place: readPlace(piece.place, height), behind: readBox(piece.behind) } };
 	});
 	if (pieces.reduce((sum, piece) => sum + piece.height, 0) !== SHORT_HEIGHT) throw problem;
 	return pieces;

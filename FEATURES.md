@@ -53,7 +53,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Tell talking apart from a mic's steady hiss (sim 28)
 - [x] Keep long words inside the picture (sim 29)
 - [x] Keep the shortcuts working after moving a slider, and leave the title with Escape (sim 30)
-- [x] Show which part of the facecam box will be used (sim 31)
+- [x] Show all of the facecam box, whatever its shape (sim 31)
+- [x] Set the size of the facecam, zoom the facecam and the game, and drag either one to show another part
 - [x] Even out loudness so every clip plays at a similar volume
 - [x] Mute the music track on export unless you turn it up (sim 16)
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
