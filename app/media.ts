@@ -13,7 +13,7 @@ const IN_USE_MS = 10 * 60_000;
 const MAX_JOBS = 2;
 /** A file changed this recently may still be recording, and reading all of it would slow the stream. */
 const RECORDING_MS = 30_000;
-const SHORT_WIDTH = 1080;
+export const SHORT_WIDTH = 1080;
 const PEAKS_PER_SECOND = 10;
 const SAMPLE_RATE = 8000;
 
@@ -169,8 +169,11 @@ export const sound = (source: string, track: number, from: number, to: number): 
 /** A rectangle, in shares of the picture's width and height from 0 to 1. */
 export type Box = { x: number; y: number; w: number; h: number };
 export type Short = {
-	/** Parts of the picture, stacked from the top. Each fills the width and is `height` pixels tall. */
-	pieces: { box: Box; height: number }[];
+	/**
+	 * Parts of the picture, stacked from the top. Each fills the width and is `height` pixels tall.
+	 * With an inset it sits at a place in that area, in pixels, over a blurred part of the picture.
+	 */
+	pieces: { box: Box; height: number; inset?: { place: Box; behind: Box } }[];
 	/** 1080 x 1920 PNGs with the title and captions, shown one after the other from the start. */
 	texts: { image: Uint8Array; seconds: number }[];
 	/** The finished sound mix, as a WAV. */
@@ -189,10 +192,20 @@ export async function exportShort(source: string, start: number, end: number, fo
 		// Without the frame rate, ffmpeg would round the times to 0.04 seconds. Setting it needs "-safe 0".
 		const shown = texts.map(({ seconds }, i) => `file ${i}.png\noption framerate 1000\nduration ${seconds.toFixed(3)}\n`);
 		writeFileSync(textList, `ffconcat version 1.0\n${shown.join("")}`);
-		const cut = pieces.map(
-			({ box: { x, y, w, h }, height }, i) =>
-				`[in${i}]crop=iw*${w}:ih*${h}:iw*${x}:ih*${y},scale=${SHORT_WIDTH}:${height}:flags=lanczos,setsar=1[piece${i}]`,
-		);
+		// With color stored for every second pixel, crop would round places down to even pixels.
+		const crop = ({ x, y, w, h }: Box) => `format=yuv444p,crop=iw*${w}:ih*${h}:iw*${x}:ih*${y}`;
+		const cut = pieces.flatMap(({ box, height, inset }, i) => {
+			if (!inset) return [`[in${i}]${crop(box)},scale=${SHORT_WIDTH}:${height}:flags=lanczos,setsar=1[piece${i}]`];
+			const { place, behind } = inset;
+			// Blurred at a tenth of the size, with the same numbers as BLUR in web/frame.js.
+			const [w, h] = [SHORT_WIDTH / 10, Math.round(height / 10)];
+			return [
+				`[in${i}]split[front${i}][back${i}]`,
+				`[back${i}]${crop(behind)},scale=${w + 36}:${h + 36}:flags=area,gblur=sigma=6,crop=${w}:${h}:18:18,scale=${SHORT_WIDTH}:${height}:flags=bilinear,setsar=1[blur${i}]`,
+				`[front${i}]${crop(box)},scale=${place.w}:${place.h}:flags=lanczos,setsar=1[sharp${i}]`,
+				`[blur${i}][sharp${i}]overlay=${place.x}:${place.y}[piece${i}]`,
+			];
+		});
 		const all = (label: string) => pieces.map((_, i) => `[${label}${i}]`).join("");
 		const filters = [
 			`[0:v:0]split=${pieces.length}${all("in")}`,

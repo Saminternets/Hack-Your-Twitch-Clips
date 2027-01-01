@@ -1,6 +1,6 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
 import { captionAt, remakeCaptions } from "./captions.js";
-import { drawPicture, drawText, facecamPart, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
+import { drawPicture, drawText, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
 import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
@@ -9,9 +9,11 @@ const MAX_DRIFT = 0.12;
 /** Seconds a clip has to grow before its captions are worth making again. */
 const NOTICEABLE = 0.5;
 const ROLES = { all: "Everything", mic: "Mic", game: "Game", music: "Music", off: "Not used" };
+/** How large each picture is and which part of it shows. A zoom of 1 shows all of it. */
+const SIZES = { facecamSize: 0.32, facecamZoom: 1, facecamX: 0.5, facecamY: 0.5, gameZoom: 1.4, gameX: 0.5, gameY: 0.5 };
 const DEFAULTS = {
 	layout: "facecam",
-	gameX: 0.5,
+	...SIZES,
 	style: "plate",
 	titleSeconds: 5,
 	captionStyle: "outline",
@@ -132,14 +134,22 @@ const slider = (input, text, value) => {
 	label.querySelector("output").textContent = text;
 };
 
+/** The sliders that set a share of something, and where each is kept in the design. */
+const PERCENTAGES = { "facecam-size": "facecamSize", "facecam-zoom": "facecamZoom", "game-zoom": "gameZoom", "game-x": "gameX" };
+const zoomText = (zoom, whole) => (zoom === 1 ? whole : `${Math.round(zoom * 100)}%${zoom < 1 ? ", past its box" : ""}`);
+
 function drawControls() {
 	if ($("title").value !== design.title) $("title").value = design.title;
 	$("title-seconds").value = String(design.titleSeconds);
 	for (const button of $("styles").children) button.setAttribute("aria-pressed", String(button.dataset.style === design.style));
 	for (const button of $("layouts").children) button.setAttribute("aria-pressed", String(button.dataset.layout === design.layout));
 	$("caption-style").value = design.captionStyle;
-	$("move-facecam").hidden = design.layout !== "facecam";
-	$("game-x").value = String(Math.round(design.gameX * 100));
+	const hasFacecam = design.layout === "facecam";
+	for (const control of document.querySelectorAll(".for-facecam")) control.hidden = !hasFacecam;
+	for (const [name, key] of Object.entries(PERCENTAGES)) $(name).value = String(Math.round(design[key] * 100));
+	slider($("facecam-size"), `${$("facecam-size").value}% of the height`);
+	slider($("facecam-zoom"), zoomText(design.facecamZoom, "Whole facecam"));
+	slider($("game-zoom"), zoomText(design.gameZoom, "Whole game"));
 	const side = Math.round(Math.abs(design.gameX - 0.5) * 200);
 	slider($("game-x"), side ? `${side}% ${design.gameX < 0.5 ? "left" : "right"}` : "Center");
 
@@ -238,6 +248,7 @@ function textsAt(seconds) {
 function draw() {
 	if (!video.videoWidth) return;
 	drawPicture(context, video, stack());
+	drawAreas();
 	const seconds = clamp(position(), 0, clipLength());
 	for (const name of Object.keys(TEXTS)) {
 		const item = textItem(name, seconds);
@@ -272,12 +283,73 @@ $("layouts").onclick = ({ target }) => {
 	change({ layout });
 	if (layout === "facecam" && !shared.facecam) chooseFacecam();
 };
-$("game-x").oninput = (event) => {
-	design.gameX = event.target.value / 100;
-	drawControls();
-	draw();
-};
-$("game-x").onchange = store;
+for (const [name, key] of Object.entries(PERCENTAGES)) {
+	$(name).oninput = (event) => {
+		design[key] = event.target.value / 100;
+		drawControls();
+		draw();
+	};
+	$(name).onchange = store;
+}
+$("reset-sizes").onclick = () => change(SIZES);
+
+// Dragging a picture moves it within its area, as far as there is more of it to show.
+const AREAS = { "facecam-area": { x: "facecamX", y: "facecamY" }, "game-area": { x: "gameX", y: "gameY" } };
+
+/** The area each picture takes up, with how far it can move in pixels of the Short. */
+function areas() {
+	const stacked = stack();
+	const names = stacked.length > 1 ? ["facecam-area", "game-area"] : ["game-area"];
+	let top = 0;
+	return Object.fromEntries(stacked.map(({ box, height, place = { w: WIDTH, h: height } }, i) => {
+		// What is cut off is the whole picture at this zoom, less what shows.
+		const isGame = names[i] === "game-area";
+		const whole = isGame ? { w: 1, h: 1 } : { w: Math.max(box.w, shared.facecam.w), h: Math.max(box.h, shared.facecam.h) };
+		const area = { top, height, spareX: place.w * (whole.w / box.w - 1), spareY: place.h * (whole.h / box.h - 1) };
+		top += height;
+		return [names[i], area];
+	}));
+}
+function drawAreas() {
+	const shown = areas();
+	for (const name of Object.keys(AREAS)) {
+		$(name).hidden = !shown[name];
+		if (!shown[name]) continue;
+		$(name).style.top = `${(shown[name].top / HEIGHT) * 100}%`;
+		$(name).style.height = `${(shown[name].height / HEIGHT) * 100}%`;
+	}
+}
+for (const [name, keys] of Object.entries(AREAS)) {
+	const area = $(name);
+	/** Moves the picture by a distance in the Short, from where it was. */
+	const moveBy = (from, x, y) => {
+		const { spareX, spareY } = areas()[name];
+		if (spareX > 1) design[keys.x] = clamp(from.x - x / spareX, 0, 1);
+		if (spareY > 1) design[keys.y] = clamp(from.y - y / spareY, 0, 1);
+		drawControls();
+		draw();
+	};
+	const current = () => ({ x: design[keys.x], y: design[keys.y] });
+	area.addEventListener("pointerdown", (event) => {
+		area.setPointerCapture(event.pointerId);
+		const scale = WIDTH / $("frame").getBoundingClientRect().width;
+		const from = current();
+		const move = (e) => moveBy(from, (e.clientX - event.clientX) * scale, (e.clientY - event.clientY) * scale);
+		area.addEventListener("pointermove", move);
+		area.addEventListener("lostpointercapture", () => {
+			area.removeEventListener("pointermove", move);
+			store();
+		}, { once: true });
+	});
+	area.addEventListener("keydown", (event) => {
+		const arrow = ARROWS[event.key];
+		if (!arrow) return;
+		event.preventDefault();
+		const step = event.shiftKey ? 100 : 30;
+		moveBy(current(), arrow[0] * step, arrow[1] * step);
+		store();
+	});
+}
 
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 for (const [name, keys] of Object.entries(TEXTS)) {
@@ -391,9 +463,8 @@ $("caption-style").onchange = (event) => change({ captionStyle: event.target.val
 
 let box;
 function drawBox() {
-	const place = (id, { x, y, w, h }) => Object.assign($(id).style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
-	place("facecam-box", box);
-	place("facecam-part", facecamPart(box, source()));
+	const { x, y, w, h } = box;
+	Object.assign($("facecam-box").style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
 }
 function chooseFacecam() {
 	video.pause();
@@ -438,9 +509,12 @@ $("facecam-box").addEventListener("keydown", (event) => {
 });
 $("move-facecam").onclick = chooseFacecam;
 $("use-facecam").onclick = () => {
+	const isSame = ["x", "y", "w", "h"].every((side) => shared.facecam?.[side] === box[side]);
+	const { facecamZoom, facecamX, facecamY } = SIZES;
 	shared.facecam = box;
 	$("facecam").close();
-	change({ layout: "facecam" });
+	// Zooming was for the old box. A new one starts out showing all of it.
+	change({ layout: "facecam", ...(!isSame && { facecamZoom, facecamX, facecamY }) });
 };
 $("no-facecam").onclick = () => {
 	$("facecam").close();

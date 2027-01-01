@@ -4,38 +4,85 @@ export const WIDTH = 1080;
 export const HEIGHT = 1920;
 /** The part YouTube and Instagram leave clear of their own buttons and text. */
 export const CLEAR = { left: 162, right: 918, top: 288, bottom: 1248 };
-const FACECAM_HEIGHT = 640;
 const SIZE = 88;
 const SMALLEST = 48;
 const CENTER_SNAP = 24;
 
-/** The largest part of a box with the wanted shape. `at` is where it sits in the spare room, from 0 to 1. */
-function fill(box, source, width, height, at = 0.5) {
-	const wanted = (width / height) * (source.height / source.width); // Width over height, in shares of the picture.
-	if (box.w / box.h > wanted) {
-		const w = box.h * wanted;
-		return { x: box.x + (box.w - w) * at, y: box.y, w, h: box.h };
-	}
-	const h = box.w / wanted;
-	return { x: box.x, y: box.y + (box.h - h) / 2, w: box.w, h };
+/** A picture this close to filling its area does fill it, so no thin strip is left beside it. */
+const NEARLY = 1.08;
+/** The blurred backdrop is made at a tenth of the size. The export uses the same numbers. */
+const BLUR = { shrink: 10, sigma: 6, margin: 18 };
+const WHOLE = { x: 0, y: 0, w: 1, h: 1 };
+const even = (pixels) => Math.round(pixels / 2) * 2;
+
+/**
+ * Fits a part of the picture in an area. At a zoom of 1 all of it shows, and closer than that its edges are cut off.
+ * `x` and `y` say which edges, from 0 to 1. `rest` is where spare height goes: 0 puts the picture at the top, 1 at the bottom.
+ */
+function place(part, source, height, { zoom, x, y, rest }) {
+	const [partWidth, partHeight] = [part.w * source.width, part.h * source.height];
+	const fits = Math.min(WIDTH / partWidth, height / partHeight) * zoom;
+	const fills = Math.max(WIDTH / partWidth, height / partHeight);
+	const crop = (scale) => {
+		const w = Math.min(1, WIDTH / (partWidth * scale)) * part.w;
+		const h = Math.min(1, height / (partHeight * scale)) * part.h;
+		return { x: part.x + (part.w - w) * x, y: part.y + (part.h - h) * y, w, h };
+	};
+	if (fits * NEARLY >= fills) return { box: crop(Math.max(fits, fills)), height };
+	const size = { w: Math.min(WIDTH, even(partWidth * fits)), h: Math.min(height, even(partHeight * fits)) };
+	return { box: crop(fits), height, place: { x: even((WIDTH - size.w) / 2), y: even((height - size.h) * rest), ...size }, behind: crop(fills) };
 }
 
-/** The part of the facecam box that shows, because the box can have any shape. */
-export const facecamPart = (facecam, source) => fill(facecam, source, WIDTH, FACECAM_HEIGHT);
+/** Makes a box larger around its middle, without leaving the picture. */
+function widen(box, by) {
+	const [w, h] = [Math.min(1, box.w * by), Math.min(1, box.h * by)];
+	const within = (start, size, wider) => Math.min(1 - wider, Math.max(0, start + (size - wider) / 2));
+	return { x: within(box.x, box.w, w), y: within(box.y, box.h, h), w, h };
+}
 
-/** Which parts of the picture to stack, from the top. */
-export function pieces({ layout, gameX }, facecam, source) {
-	const whole = { x: 0, y: 0, w: 1, h: 1 };
-	const game = (height) => ({ box: fill(whole, source, WIDTH, height, gameX), height });
-	if (layout !== "facecam" || !facecam) return [game(HEIGHT)];
-	return [{ box: facecamPart(facecam, source), height: FACECAM_HEIGHT }, game(HEIGHT - FACECAM_HEIGHT)];
+/**
+ * The whole pixels inside a box, without the outermost one. Video colors run over by a pixel,
+ * and a hand-drawn box is easily a little too large, so a strip of game would show along the facecam's edge.
+ */
+function insideOf({ x, y, w, h }, { width, height }) {
+	const slack = 0.01; // So a box that is already on whole pixels stays there.
+	// At the edge of the recording there is nothing to keep out.
+	const first = (start) => (start < 1 ? 0 : Math.ceil(start - slack) + 1);
+	const last = (end, size) => (end > size - 1 ? size : Math.floor(end + slack) - 1);
+	const [left, top, right, bottom] = [first(x * width), first(y * height), last((x + w) * width, width), last((y + h) * height, height)];
+	return { x: left / width, y: top / height, w: (right - left) / width, h: (bottom - top) / height };
+}
+
+/** Which parts of the picture to stack, from the top, and how each sits in its area. */
+export function pieces(design, facecam, source) {
+	const game = (height, rest) => place(WHOLE, source, height, { zoom: design.gameZoom, x: design.gameX, y: design.gameY, rest });
+	if (design.layout !== "facecam" || !facecam) return [game(HEIGHT, 0.5)];
+	const height = even(HEIGHT * design.facecamSize);
+	const zoom = design.facecamZoom;
+	// Zooming out past the box shows what is around it, for a box that was drawn too tight.
+	const camera = place(zoom < 1 ? widen(facecam, 1 / zoom) : insideOf(facecam, source), source, height, { zoom: Math.max(1, zoom), x: design.facecamX, y: design.facecamY, rest: 1 });
+	// The two touch, so spare room ends up at the bottom, where the apps put their own text.
+	return [camera, game(HEIGHT - height, 0)];
+}
+
+let small;
+function drawBackdrop(context, video, box, top, height) {
+	small ??= new OffscreenCanvas(1, 1).getContext("2d");
+	const { shrink, sigma, margin } = BLUR;
+	const [w, h] = [WIDTH / shrink, Math.round(height / shrink)];
+	Object.assign(small.canvas, { width: w, height: h });
+	small.filter = `blur(${sigma}px)`;
+	const { videoWidth, videoHeight } = video;
+	small.drawImage(video, box.x * videoWidth, box.y * videoHeight, box.w * videoWidth, box.h * videoHeight, -margin, -margin, w + 2 * margin, h + 2 * margin);
+	context.drawImage(small.canvas, 0, top, WIDTH, height);
 }
 
 export function drawPicture(context, video, stack) {
 	let top = 0;
-	for (const { box, height } of stack) {
-		const { videoWidth: w, videoHeight: h } = video;
-		context.drawImage(video, box.x * w, box.y * h, box.w * w, box.h * h, 0, top, WIDTH, height);
+	const { videoWidth, videoHeight } = video;
+	for (const { box, height, behind, place: to = { x: 0, y: 0, w: WIDTH, h: height } } of stack) {
+		if (behind) drawBackdrop(context, video, behind, top, height);
+		context.drawImage(video, box.x * videoWidth, box.y * videoHeight, box.w * videoWidth, box.h * videoHeight, to.x, top + to.y, to.w, to.h);
 		top += height;
 	}
 }
