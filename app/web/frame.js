@@ -70,22 +70,22 @@ function wrap(context, text, width, breakWords = false) {
 	});
 }
 
-/** Breaks a title into lines and finds where it goes, always inside the clear area. */
-export function placeTitle(context, { title, style, x, y }) {
+/** Breaks a text into lines and finds where it goes, always inside the clear area. */
+export function placeText(context, { text: written, style, x, y }) {
 	const { line, side } = STYLES[style];
-	const wanted = Math.max(2, title.trim().split("\n").length);
+	const wanted = Math.max(2, written.trim().split("\n").length);
 	let size = SIZE;
 	let lines;
 	let widest;
 	for (; ; size -= 4) {
 		setFont(context, size);
 		const room = CLEAR.right - CLEAR.left - 2 * side * size;
-		lines = wrap(context, title.trim(), room, size <= SMALLEST);
+		lines = wrap(context, written.trim(), room, size <= SMALLEST);
 		widest = Math.max(...lines.map((text) => context.measureText(text).width));
 		if (size <= SMALLEST || (lines.length <= wanted && widest <= room)) {
 			// Make the lines about equally long, without adding any.
 			for (let narrower = room; narrower > 100; narrower -= 10) {
-				const balanced = wrap(context, title.trim(), narrower);
+				const balanced = wrap(context, written.trim(), narrower);
 				if (balanced.length > lines.length || Math.max(...balanced.map((text) => context.measureText(text).width)) > narrower) break;
 				lines = balanced;
 			}
@@ -104,9 +104,9 @@ export function placeTitle(context, { title, style, x, y }) {
 	};
 }
 
-export function drawTitle(context, design) {
-	const { size, lines, height, x, y } = placeTitle(context, design);
-	const { fill: plate, line, side } = STYLES[design.style];
+export function drawText(context, item) {
+	const { size, lines, height, x, y } = placeText(context, item);
+	const { fill: plate, line, side } = STYLES[item.style];
 	setFont(context, size);
 	context.textAlign = "center";
 	context.textBaseline = "alphabetic";
@@ -129,9 +129,10 @@ export function drawTitle(context, design) {
 	lines.forEach((text, i) => context.fillText(text, x, y - height / 2 + i * line * size + (line / 2 + 0.35) * size));
 }
 
-/** The title as an image to lay over the exported video. */
-export async function titleImage(design) {
+/** Texts as an image to lay over the exported video. */
+export function textImage(items) {
 	const canvas = new OffscreenCanvas(WIDTH, HEIGHT);
-	drawTitle(canvas.getContext("2d"), design);
+	const context = canvas.getContext("2d");
+	for (const item of items) drawText(context, item);
 	return canvas.convertToBlob({ type: "image/png" });
 }

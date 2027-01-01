@@ -174,8 +174,8 @@ test("a very long word stays inside the clear area", async () => {
 	assert.ok(left - width / 2 >= 15 && left + width / 2 <= 85, `${width}% wide around ${left}%`);
 	// An ordinary long word gets smaller instead of being broken.
 	const lines = await page.evaluate(async () => {
-		const { placeTitle } = await import("./frame.js");
-		return placeTitle(document.createElement("canvas").getContext("2d"), { title: "Unbelievable!", style: "plate", x: 540, y: 700 }).lines;
+		const { placeText } = await import("./frame.js");
+		return placeText(document.createElement("canvas").getContext("2d"), { text: "Unbelievable!", style: "plate", x: 540, y: 700 }).lines;
 	});
 	assert.deepEqual(lines, ["Unbelievable!"]);
 });

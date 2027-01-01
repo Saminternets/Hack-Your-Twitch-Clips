@@ -15,8 +15,12 @@ export class Recorder {
 	private readonly obs = new OBSWebSocket();
 	private settings: ObsSettings = {};
 	private connected = false;
+	private ready = false;
 	private retry: NodeJS.Timeout | undefined;
 	private attempt = 0;
+
+	/** Called when a press starts or stops being able to save a mark. */
+	onReadyChanged: () => void = () => {};
 
 	constructor(
 		private readonly store: MarkerStore,
@@ -26,6 +30,7 @@ export class Recorder {
 		this.obs.on("ConnectionClosed", () => {
 			if (!this.connected) return;
 			this.connected = false;
+			this.setReady(false);
 			this.store.detach();
 			this.log("Lost the connection to OBS");
 			this.scheduleRetry();
@@ -34,7 +39,10 @@ export class Recorder {
 			if (outputState === "OBS_WEBSOCKET_OUTPUT_STARTED") {
 				void this.attempted(() => this.sync(outputPath));
 			}
+			if (outputState === "OBS_WEBSOCKET_OUTPUT_RESUMED") void this.attempted(() => this.sync());
+			if (outputState === "OBS_WEBSOCKET_OUTPUT_PAUSED") this.setReady(false);
 			if (outputState === "OBS_WEBSOCKET_OUTPUT_STOPPED") {
+				this.setReady(false);
 				void this.attempted(() => {
 					const id = this.store.close(outputPath ?? null);
 					if (id) return this.onFinished(id);
@@ -53,8 +61,20 @@ export class Recorder {
 	async configure(settings: ObsSettings): Promise<void> {
 		this.settings = settings;
 		this.connected = false;
+		this.setReady(false);
 		this.store.detach();
 		await this.connect();
+	}
+
+	/** Whether OBS is recording, so that a press would save a mark. */
+	get isReady(): boolean {
+		return this.ready;
+	}
+
+	private setReady(ready: boolean): void {
+		if (ready === this.ready) return;
+		this.ready = ready;
+		this.onReadyChanged();
 	}
 
 	async mark(label: string): Promise<MarkResult> {
@@ -82,6 +102,7 @@ export class Recorder {
 			ms: Math.round(outputDuration),
 			answeredAt: performance.now(),
 		};
+		this.setReady(outputActive && !outputPaused);
 		if (outputActive && !this.store.isOpen) {
 			const [directory, path] = await Promise.all([
 				this.obs.call("GetRecordDirectory").then((r) => r.recordDirectory, () => null),

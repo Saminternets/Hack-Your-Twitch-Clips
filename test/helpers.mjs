@@ -39,9 +39,9 @@ export const writeMarkers = (folder, id, entries) =>
 	writeFileSync(join(folder, `${id}.jsonl`), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
 
 /** Starts the review page's server on a folder of marker files. */
-export async function startReview(folder, port = 40_000 + Math.floor(Math.random() * 9000)) {
+export async function startReview(folder, port = 40_000 + Math.floor(Math.random() * 9000), environment = {}) {
 	const server = spawn(process.execPath, ["app/main.ts"], {
-		env: { ...process.env, STREAM_CLIPPER_DIR: folder, PORT: String(port) },
+		env: { ...process.env, STREAM_CLIPPER_DIR: folder, PORT: String(port), ...environment },
 		stdio: ["ignore", "pipe", "inherit"],
 	});
 	const [output] = await Promise.race([

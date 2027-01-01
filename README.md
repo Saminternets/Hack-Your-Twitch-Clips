@@ -2,7 +2,7 @@
 
 Mark good moments from a Stream Deck while you record in OBS, then turn them into YouTube Shorts and Instagram Reels.
 
-**Status:** the Stream Deck buttons, the page for saving clips and the page for making Shorts work in automated tests with stand-ins for Stream Deck and OBS. They have not been tried on a real Windows machine yet. Automatic captions are not built. See [FEATURES.md](FEATURES.md) for the plan.
+**Status:** the Stream Deck buttons, the page for saving clips and the page for making Shorts work in automated tests with stand-ins for Stream Deck and OBS. The plugin installs and runs on Windows, but has not been tried through a whole recording there yet. See [FEATURES.md](FEATURES.md) for the plan.
 
 ## Set it up on Windows
 
@@ -13,9 +13,9 @@ You need Windows 10 or later, Stream Deck 7.1 or later, and OBS.
 2. In OBS, open **Tools > WebSocket Server Settings**, turn the server on, and copy the password.
 3. In Stream Deck, drag **Funny**, **Big play**, **Story**, **Mark** and **Review clips** from the **Stream Clipper** group (the plugin's name in Stream Deck) onto your keys.
 4. Click any one of those keys and paste the OBS password. All the buttons share it.
-5. Start recording in OBS and press a button. The key flips for a second and shows the recording time it saved.
+5. Start recording in OBS. The buttons turn from dim to bright. Press one. The key flips for a second and shows the recording time it saved.
 
-A button shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
+The buttons are dim while OBS is closed, paused or not recording. Press one then and it shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
 
 OBS also gets a chapter marker with the same label. OBS writes those into Hybrid MP4 and Hybrid MOV recordings only.
 
@@ -38,9 +38,12 @@ Press **E** on any clip to turn it into a vertical video for YouTube Shorts and 
 1. The first time, drag a box around your facecam. It goes above the game in every Short.
 2. If OBS records your mic, game or music on their own tracks, say which track is which. Each gets its own volume, and the game goes down while you talk. Music is off unless you turn it up, because it can get a video blocked.
 3. Type a title for the first few seconds and drag it into place. It stays inside the area the apps leave clear.
-4. Press **E** again to export. The video goes in a **Shorts** folder inside your clips folder.
+4. Press **Make captions** to have your words written on the video, a few at a time. Correct them in the list, and empty a line to leave it out. Lines you corrected stay when you make captions again.
+5. Press **E** again to export. The video goes in a **Shorts** folder inside your clips folder.
 
 Your layout, title style and sound carry over to the next Short.
+
+Captions are made on your computer by [Whisper](https://github.com/ggml-org/whisper.cpp), which is part of the ffmpeg you installed. It needs version 8.1 or later. The first time, the clipper downloads a 190 MB speech model for English from [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). For another language, set `SPEECH_MODEL_URL` to the address of another model from that page. Your sound is never uploaded.
 
 To record separate tracks, open **Settings > Output > Recording** in OBS and tick the audio tracks you want, then choose which sound goes on which track in **Edit > Advanced Audio Properties**. Keep everything on track 1, because the clip page plays that one.
 
