@@ -1,4 +1,4 @@
-import { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
+import { type KeyAction, type KeyDownEvent, SingletonAction, type WillAppearEvent } from "@elgato/streamdeck";
 import type { MarkResult, Recorder } from "./recorder.ts";
 
 type MarkSettings = { label?: string };
@@ -22,6 +22,7 @@ export const formatTime = (ms: number): string => {
 
 /** A key that marks the current recording time with a label. */
 export class MarkAction extends SingletonAction<MarkSettings> {
+	/** Keys busy with a press, each with the timer that will change it next. */
 	private readonly flashes = new Map<string, NodeJS.Timeout>();
 
 	constructor(
@@ -33,11 +34,29 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 		super();
 	}
 
+	override onWillAppear(ev: WillAppearEvent<MarkSettings>): void {
+		if (ev.action.isKey() && !this.flashes.has(ev.action.id)) this.showIdle(ev.action);
+	}
+
+	/** Redraws every key that isn't showing the result of a press. */
+	refresh(): void {
+		for (const action of this.actions) {
+			if (action.isKey() && !this.flashes.has(action.id)) this.showIdle(action);
+		}
+	}
+
+	/** A key is dim while a press would save nothing, and bright while OBS is recording. */
+	private showIdle(action: KeyAction<MarkSettings>): void {
+		const dim = `imgs/actions/${this.manifestId.split(".").at(-1)}-off`;
+		void action.setImage(this.recorder.isReady ? undefined : dim, { state: READY });
+	}
+
 	override async onKeyDown(ev: KeyDownEvent<MarkSettings>): Promise<void> {
 		const label = ev.payload.settings.label?.trim() || this.defaultLabel;
 		let result: MarkResult | undefined;
 		clearTimeout(this.flashes.get(ev.action.id));
 		const slow = setTimeout(() => void ev.action.setTitle("Saving", { state: READY }), SLOW_MS);
+		this.flashes.set(ev.action.id, slow);
 		try {
 			result = await this.recorder.mark(label);
 		} catch (error) {
@@ -57,8 +76,9 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 			await action.setState(READY); // The key may still show the last press that worked.
 		}
 		const flipBack = () => {
+			this.flashes.delete(action.id);
 			void action.setState(READY);
-			void action.setImage(undefined, { state: READY });
+			this.showIdle(action);
 			void action.setTitle(undefined, { state: READY });
 		};
 		this.flashes.set(action.id, setTimeout(flipBack, result?.ok ? SAVED_MS : PROBLEM_MS));

@@ -129,6 +129,12 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 			(existsSync(directory) ? readdirSync(directory) : [])
 				.sort()
 				.map((name) => readFileSync(join(directory, name), "utf8").trim().split("\n").map((line) => JSON.parse(line))),
+		/** Puts a button on the deck. */
+		show: (action) =>
+			socket.send(JSON.stringify({
+				event: "willAppear", action: `${UUID}.${action}`, context: `key-${action}`, device: "deck",
+				payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} },
+			})),
 		async press(action, settings = {}) {
 			const key = { action: `${UUID}.${action}`, context: `key-${action}`, device: "deck" };
 			const payload = { settings, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} };
@@ -136,7 +142,7 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 			const from = sent.length;
 			socket.send(JSON.stringify({ event: "keyDown", ...key, payload }));
 			const titles = () => sent.slice(from).filter((m) => m.event === "setTitle").map((m) => m.payload.title);
-			const shown = () => sent.slice(from).find((m) => (m.event === "setState" && m.payload.state === 1) || (m.event === "setImage" && m.payload.image));
+			const shown = () => sent.slice(from).find((m) => (m.event === "setState" && m.payload.state === 1) || (m.event === "setImage" && m.payload.image?.includes("not-saved")));
 			const { event } = await until(shown, "the key to flip");
 			const title = titles().find((t) => t && t !== "Saving");
 			return { ok: event === "setState", title, waiting: titles().includes("Saving") };
@@ -320,4 +326,35 @@ test("a failed press right after a good one shows the problem", async () => {
 	const cleared = messages.findIndex((m) => m.event === "setImage" && !m.payload.image);
 	assert.ok(cleared === -1 || messages.findIndex(isFace(0)) < cleared);
 	assert.ok(Date.now() - pressed < 1000, "The problem should show at once");
+});
+
+test("the keys are dim unless OBS is recording", async () => {
+	const obs = await startObs({ active: false });
+	const plugin = await startPlugin(obs.port);
+	await connected(obs);
+	plugin.show("funny");
+	const face = () => plugin.sent.findLast((m) => m.event === "setImage" && m.context === "key-funny")?.payload.image ?? "bright";
+	const DIM = "imgs/actions/funny-off";
+	await until(() => face() === DIM, "a dim key before recording");
+	assert.ok(existsSync(join(PLUGIN_DIR, `${DIM}.png`)));
+	const change = (outputState, active, paused = false) => {
+		Object.assign(obs, { active, paused });
+		obs.emit("RecordStateChanged", { outputActive: active, outputState: `OBS_WEBSOCKET_OUTPUT_${outputState}`, outputPath: "D:/Recordings/one.mp4" });
+	};
+	change("STARTED", true);
+	await until(() => face() === "bright", "a bright key while recording");
+	change("PAUSED", true, true);
+	await until(() => face() === DIM, "a dim key while paused");
+	change("RESUMED", true);
+	await until(() => face() === "bright", "a bright key after the pause");
+	change("STOPPED", false);
+	await until(() => face() === DIM, "a dim key after recording");
+
+	assert.equal((await plugin.press("funny")).title, "Not\nrecording");
+	await until(() => face() === DIM, "the key to go dim again after the problem");
+
+	change("STARTED", true);
+	await until(() => face() === "bright", "a bright key in the next recording");
+	await obs.stop();
+	await until(() => face() === DIM, "a dim key once OBS closes");
 });

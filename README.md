@@ -2,7 +2,7 @@
 
 Mark good moments from a Stream Deck while you record in OBS, then turn them into YouTube Shorts and Instagram Reels.
 
-**Status:** the Stream Deck buttons, the page for saving clips and the page for making Shorts work in automated tests with stand-ins for Stream Deck and OBS. They have not been tried on a real Windows machine yet. See [FEATURES.md](FEATURES.md) for the plan.
+**Status:** the Stream Deck buttons, the page for saving clips and the page for making Shorts work in automated tests with stand-ins for Stream Deck and OBS. The plugin installs and runs on Windows, but has not been tried through a whole recording there yet. See [FEATURES.md](FEATURES.md) for the plan.
 
 ## Set it up on Windows
 
@@ -13,9 +13,9 @@ You need Windows 10 or later, Stream Deck 7.1 or later, and OBS.
 2. In OBS, open **Tools > WebSocket Server Settings**, turn the server on, and copy the password.
 3. In Stream Deck, drag **Funny**, **Big play**, **Story**, **Mark** and **Review clips** from the **Stream Clipper** group (the plugin's name in Stream Deck) onto your keys.
 4. Click any one of those keys and paste the OBS password. All the buttons share it.
-5. Start recording in OBS and press a button. The key flips for a second and shows the recording time it saved.
+5. Start recording in OBS. The buttons turn from dim to bright. Press one. The key flips for a second and shows the recording time it saved.
 
-A button shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
+The buttons are dim while OBS is closed, paused or not recording. Press one then and it shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
 
 OBS also gets a chapter marker with the same label. OBS writes those into Hybrid MP4 and Hybrid MOV recordings only.
 

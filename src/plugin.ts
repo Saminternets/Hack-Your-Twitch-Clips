@@ -30,9 +30,11 @@ class ReviewAction extends SingletonAction {
 }
 
 const recorder = new Recorder(new MarkerStore(), log, review);
-for (const [id, label] of Object.entries(ACTIONS)) {
-	streamDeck.actions.registerAction(new MarkAction(`${PLUGIN}.${id}`, label, recorder, log));
-}
+const markActions = Object.entries(ACTIONS).map(([id, label]) => new MarkAction(`${PLUGIN}.${id}`, label, recorder, log));
+for (const action of markActions) streamDeck.actions.registerAction(action);
+recorder.onReadyChanged = () => {
+	for (const action of markActions) action.refresh();
+};
 
 streamDeck.actions.registerAction(new ReviewAction());
 

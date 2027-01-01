@@ -17,7 +17,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [ ] Undo the last mark (sim 10)
 - [ ] A "that was a while ago" button that looks back 2 minutes (sim 3)
 - [ ] Press again to end a long moment (sim 4)
-- [ ] Show recording status and the number of marks on the buttons (sim 2, 12)
+- [x] Dim the buttons while OBS is not recording, so they never look ready when they are not (sim 2)
+- [ ] Show the number of marks on the buttons (sim 12)
 - [ ] Warn if OBS records standard MP4, which a crash can ruin (sim 5)
 
 ## Step 2: Look through the recording and save clips
