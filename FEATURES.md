@@ -12,11 +12,14 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Save the first video's name when OBS splits a recording or crashes (sim 17, 18)
 - [x] Show "Paused" when the recording is paused, and save nothing (sim 19)
 - [x] Keep one marker file when the plugin restarts after a pause (sim 20)
-- [x] Save the time of the press when OBS is slow, and show "No reply" after 5 seconds (sim 21)
+- [x] Save the time of the press when OBS is slow, and show "No reply" if it never answers (sim 21)
 - [x] Matching chapter markers in OBS
 - [ ] Undo the last mark (sim 10)
 - [ ] A "that was a while ago" button that looks back 2 minutes (sim 3)
 - [ ] Press again to end a long moment (sim 4)
+- [x] Notice a frozen or crashed OBS and connect to the one that answers, also in the middle of a press
+- [x] Check OBS and redraw the keys when the Stream Deck is plugged back in
+- [x] Carry on after the Stream Deck app restarts, and open a recording that ended meanwhile
 - [x] Dim the buttons while OBS is not recording, so they never look ready when they are not (sim 2)
 - [ ] Show the number of marks on the buttons (sim 12)
 - [ ] Warn if OBS records standard MP4, which a crash can ruin (sim 5)
