@@ -29,7 +29,9 @@ type Decision = {
 	lastLine?: number;
 };
 /** How a clip looks and sounds as a Short. Only the page reads it, apart from the exported file. */
-type Short = Record<string, unknown> & { file?: string };
+type Short = Record<string, unknown> & { file?: string; exported?: Exported };
+/** What a Short was when it was exported, to tell whether the clip has changed since. */
+type Exported = { start: number; end: number; title: string };
 type Review = { paths: Record<string, string>; clips: Record<string, Decision>; shorts?: Record<string, Short> };
 /** How many moments to suggest: so many an hour, but at least and at most this many in a recording. */
 const AMOUNTS = { off: [0, 0, 0], few: [2, 2, 6], some: [5, 3, 15], many: [12, 6, 40] } as const;
@@ -212,8 +214,8 @@ export function recordSaved(id: string, clip: string, input: unknown, before: Cl
 
 export function saveShort(id: string, clip: string, input: unknown): void {
 	const review = readReview(id);
-	const { file } = review.shorts?.[clip] ?? {};
-	review.shorts = { ...review.shorts, [clip]: { ...readObject(input), ...(file && { file }) } };
+	const { file, exported } = review.shorts?.[clip] ?? {};
+	review.shorts = { ...review.shorts, [clip]: { ...readObject(input), ...(file && { file, exported }) } };
 	writeReview(id, review);
 }
 
@@ -226,9 +228,9 @@ export function saveTitle(id: string, clip: string, input: unknown): void {
 	writeReview(id, review);
 }
 
-export function recordExported(id: string, clip: string, file: string): void {
+export function recordExported(id: string, clip: string, file: string, { start, end }: { start: number; end: number }): void {
 	const review = readReview(id);
-	review.shorts = { ...review.shorts, [clip]: { ...review.shorts?.[clip], file } };
+	review.shorts = { ...review.shorts, [clip]: { ...review.shorts?.[clip], file, exported: { start, end, title: String(review.shorts?.[clip]?.title ?? "") } } };
 	writeReview(id, review);
 }
 

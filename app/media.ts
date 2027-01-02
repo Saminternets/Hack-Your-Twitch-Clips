@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, type Stats, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
 import { rename } from "./rename.ts";
 
@@ -35,16 +35,27 @@ export function cleanCache(): void {
 }
 const pick = (stats?: Stats) => ({ size: stats?.size ?? 0, changed: stats?.mtimeMs ?? 0 });
 
-const waiting: (() => void)[] = [];
-let running = 0;
+/** Work that takes long has a line of its own, so the next clip still opens at once while others are being saved. */
+const lines = {
+	/** What the page is waiting for, such as a preview. */
+	quick: { most: MAX_JOBS, running: 0, waiting: [] as (() => void)[] },
+	/** Videos that are written for the person to keep. */
+	writing: { most: 1, running: 0, waiting: [] as (() => void)[] },
+	/** Writing down what is said. */
+	speech: { most: 1, running: 0, waiting: [] as (() => void)[] },
+};
+/** "later" is for what may be needed soon, and goes after everything else that is quick. */
+type When = "now" | "later" | "writing" | "speech";
 
-/** Runs ffmpeg, a couple of jobs at a time. Urgent jobs go to the front of the line. */
-export async function ffmpeg(args: string[], urgent = false, cwd?: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
-	if (running >= MAX_JOBS) await new Promise<void>((go) => (urgent ? waiting.unshift(go) : waiting.push(go)));
-	else running++;
+/** Runs ffmpeg, in turn with other work of the same kind. */
+export async function ffmpeg(args: string[], when: When, cwd?: string): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
+	const line = lines[when === "now" || when === "later" ? "quick" : when];
+	if (line.running >= line.most) await new Promise<void>((go) => (when === "now" ? line.waiting.unshift(go) : line.waiting.push(go)));
+	else line.running++;
 	try {
 		return await new Promise((resolve, reject) => {
 			const child = spawn(FFMPEG, ["-nostdin", "-hide_banner", ...args], { windowsHide: true, cwd });
+			if (line !== lines.quick) yieldToOthers(child.pid);
 			const out: Buffer[] = [];
 			const err: Buffer[] = [];
 			child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
@@ -55,9 +66,18 @@ export async function ffmpeg(args: string[], urgent = false, cwd?: string): Prom
 			child.on("close", (code) => resolve({ stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString(), code }));
 		});
 	} finally {
-		const next = waiting.shift();
+		const next = line.waiting.shift();
 		if (next) next();
-		else running--;
+		else line.running--;
+	}
+}
+
+/** Lets the page, games and OBS go first. */
+export function yieldToOthers(pid: number | undefined): void {
+	try {
+		if (pid) setPriority(pid, constants.priority.PRIORITY_BELOW_NORMAL);
+	} catch {
+		// Then it runs like everything else.
 	}
 }
 
@@ -81,7 +101,7 @@ function cached(source: string, settings: string, extension: string, args: strin
 		job = (async () => {
 			mkdirSync(CACHE, { recursive: true });
 			const partial = join(CACHE, `${key}.partial.${extension}`);
-			const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, partial], urgent);
+			const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, partial], urgent ? "now" : "later");
 			if (code !== 0 || !existsSync(partial)) throw new Error(`ffmpeg could not read the video. ${stderr.trim().split("\n").at(-1) ?? ""}`);
 			rename(partial, file);
 			cleanCache();
@@ -123,7 +143,7 @@ export function previewFile(name: string): string | null {
 
 async function keyframeBefore(source: string, seconds: number): Promise<number> {
 	if (seconds <= 0) return 0;
-	const { stdout } = await ffmpeg(["-v", "error", "-ss", String(seconds), "-copyts", "-i", source, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "-"], true);
+	const { stdout } = await ffmpeg(["-v", "error", "-ss", String(seconds), "-copyts", "-i", source, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "-"], "now");
 	const text = stdout.toString();
 	const base = /#tb 0: (\d+)\/(\d+)/.exec(text);
 	const packet = /^0,\s*-?\d+,\s*(-?\d+),/m.exec(text);
@@ -159,7 +179,7 @@ export async function joinClips(clips: { source: string; start: number; end: num
 				// Short fades, so the sound doesn't click where clips meet.
 				"-af", `aresample=48000:async=1:first_pts=0,apad,atrim=end=${seconds},afade=d=0.05,afade=t=out:st=${Math.max(0, seconds - 0.05)}:d=0.05`,
 				"-t", String(seconds), "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "pcm_s16le", "-ac", "2", join(scratch, `${i}.mkv`),
-			], true);
+			], "writing");
 			if (code !== 0) throw new Error(`ffmpeg could not cut clip ${i + 1}. ${stderr.trim().split("\n").at(-1) ?? ""}`);
 		}
 		const list = join(scratch, "clips.txt");
@@ -171,7 +191,7 @@ export async function joinClips(clips: { source: string; start: number; end: num
 }
 
 async function pictureOf(source: string): Promise<{ width: number; height: number; rate: string }> {
-	const { stderr } = await ffmpeg(["-i", source], true);
+	const { stderr } = await ffmpeg(["-i", source], "now");
 	const video = /Video: .*/.exec(stderr)?.[0] ?? "";
 	const size = /, (\d{2,5})x(\d{2,5})/.exec(video);
 	if (!size) throw new Error("There is no video in this recording.");
@@ -190,7 +210,7 @@ async function writeFile(folder: string, name: string, args: string[]): Promise<
 	mkdirSync(folder, { recursive: true });
 	const partial = join(folder, `${name}.${randomUUID().slice(0, 8)}.partial.mp4`);
 	try {
-		const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, "-movflags", "+faststart", partial], true);
+		const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, "-movflags", "+faststart", partial], "writing");
 		if (code !== 0) throw new Error(`ffmpeg could not cut the clip. ${stderr.trim().split("\n").at(-1) ?? ""}`);
 		if (!(await inspect(partial)).length) throw new Error("There is no video at those times.");
 		let file = join(folder, `${name}.mp4`);
@@ -274,7 +294,7 @@ export async function exportShort(source: string, start: number, end: number, fo
 /** The filter that brings a mix to the loudness YouTube plays at, so every Short sounds equally loud. */
 async function evenLoudness(file: string): Promise<string> {
 	const target = "loudnorm=I=-14:TP=-1:LRA=11";
-	const { stderr } = await ffmpeg(["-i", file, "-af", `${target}:print_format=json`, "-f", "null", "-"], true);
+	const { stderr } = await ffmpeg(["-i", file, "-af", `${target}:print_format=json`, "-f", "null", "-"], "now");
 	const measured = (name: string) => Number(new RegExp(`"${name}" : "(-?[\\d.]+)"`).exec(stderr)?.[1] ?? NaN);
 	const [i, tp, lra, threshold, offset] = ["input_i", "input_tp", "input_lra", "input_thresh", "target_offset"].map(measured);
 	if ([i, tp, lra, threshold, offset].some(Number.isNaN)) return "anull"; // Silence has no loudness to change.
@@ -286,7 +306,7 @@ export const thumbnail = (source: string, at: number): Promise<string> =>
 
 /** Loudness from 0 to 1, ten times a second, for drawing the waveform. */
 export async function peaks(file: string): Promise<number[]> {
-	const { stdout } = await ffmpeg(["-v", "error", "-i", file, "-map", "0:a:0?", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"], true);
+	const { stdout } = await ffmpeg(["-v", "error", "-i", file, "-map", "0:a:0?", "-ac", "1", "-ar", String(SAMPLE_RATE), "-f", "s16le", "-"], "now");
 	const perPeak = SAMPLE_RATE / PEAKS_PER_SECOND;
 	const result: number[] = [];
 	for (let sample = 0; sample < Math.floor(stdout.length / 2); sample += perPeak) {
@@ -306,7 +326,7 @@ const seconds = ([, hours, minutes, rest]: string[]): number => Number(hours) * 
 
 /** Finds the length of a recording that was cut off by reading it to the end, which can take a while. */
 async function measure(source: string): Promise<number | null> {
-	const { stderr } = await ffmpeg(["-i", source, "-map", "0:v:0", "-c", "copy", "-f", "null", "-"], true);
+	const { stderr } = await ffmpeg(["-i", source, "-map", "0:v:0", "-c", "copy", "-f", "null", "-"], "now");
 	const last = [...stderr.matchAll(/time=(\d+):(\d+):([\d.]+)/g)].at(-1);
 	return last ? seconds(last) : null;
 }
@@ -317,7 +337,7 @@ async function inspect(source: string): Promise<Info> {
 	const key = [source, size, mtimeMs].join("\0");
 	let info = inspected.get(key);
 	if (!info) {
-		const { stderr } = await ffmpeg(["-i", source], true);
+		const { stderr } = await ffmpeg(["-i", source], "now");
 		const length = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
 		const hasVideo = /Video: /.test(stderr);
 		const stillRecording = Date.now() - mtimeMs < RECORDING_MS;

@@ -78,7 +78,7 @@ async function open() {
 		$("back").href = `/#${address(id, clipId)}`;
 		const { last, ...rest } = settings.short;
 		shared = { facecam: null, roles: [], ...rest };
-		const { file, ...own } = clip.short ?? {};
+		const { file, exported, ...own } = clip.short ?? {};
 		design = { ...DEFAULTS, ...last, ...OWN, ...own };
 		design.levels = { ...DEFAULTS.levels, ...design.levels };
 

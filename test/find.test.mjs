@@ -193,6 +193,8 @@ test("clips are joined in order, and seconds that overlap come once", async () =
 	await save("1", 62, 75);
 	await save("2", 20, 31);
 	await save("found-0-690", 54, 65);
+	const { body: found } = await call("recordings/join/clips/found-0-690/save", "POST", { start: 54, end: 65 });
+	assert.match(basename(found.file), / Laughing 0-00-54\.mp4$/, "a moment nobody marked is named by why it was suggested");
 	const { body } = await call("recordings/join/joined", "POST", { clips: ["1", "2", "found-0-690"] });
 	assert.deepEqual(body.chapters, [{ at: 0, label: "Big play" }, { at: 11, label: "Laughing" }, { at: 22, label: "Funny" }]);
 	assert.match(body.file, /Best moments\.mp4$/);
@@ -224,7 +226,7 @@ test("a recording without marks opens on what was found, while the page is open"
 	await open("later", async (page, text) => {
 		await page.waitForSelector("#clips .sc-clip[aria-current]");
 		assert.equal(await text("#clips h2"), "Found for you, best first");
-		assert.match(await text(".sc-clip-state"), /^Chat reacted/);
+		assert.match(await text("#clips .sc-label"), /Chat reacted$/);
 		assert.equal(await page.$eval("#finding", (element) => element.hidden), true);
 	});
 });
@@ -267,6 +269,13 @@ test("all saved clips become Shorts in one go, once the layout is known", async 
 		await page.waitForFunction(() => document.getElementById("batch-close").textContent === "Done");
 		assert.equal(await text("#batch-heading"), "2 Shorts exported");
 		assert.deepEqual(await page.$$eval(".sc-clip-state", (all) => all.map((state) => state.textContent)), ["Saved, Short exported", "Saved, Short exported", "Not reviewed"]);
+		assert.deepEqual(await page.$$eval("#open-folder, #upload", (all) => all.map((button) => button.hidden)), [false, false]);
+		// A clip that changes afterwards needs a new Short.
+		await call("recordings/batch/clips/2", "PUT", { start: 64, end: 70, status: "saved" });
+		await page.reload();
+		await page.waitForFunction(() => document.querySelectorAll("#clips .sc-clip").length === 3);
+		assert.equal(await text("#all-shorts"), "Export 1 Short");
+		assert.deepEqual(await page.$$eval(".sc-clip-state", (all) => all.map((state) => state.textContent)), ["Saved, Short exported", "Saved, changed since its Short", "Not reviewed"]);
 	});
 	const { clips } = (await call("recordings/batch")).body;
 	assert.deepEqual(clips.map((c) => Boolean(c.short?.file && existsSync(c.short.file))), [true, true, false]);

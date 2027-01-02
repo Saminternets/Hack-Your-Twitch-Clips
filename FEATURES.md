@@ -40,6 +40,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] End clips where the recording ends (sim 26)
 - [x] Count every click on the 5-second buttons, also while footage loads (sim 27)
 - [x] Keep a failed save on screen, with the clip's name
+- [x] Play the next moment by itself after a save or skip, without waiting for saves to finish
+- [x] Name saved clips nobody marked by why they were suggested
 - [x] Suggest moments nobody marked, from laughing, shouting, loudness and Twitch chat (sim 9)
 - [x] Choose how many moments are suggested, or none
 - [x] Suggest a tighter start and end, cut in pauses, for any clip (sim 13)
@@ -75,6 +77,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
 - [x] Export all saved clips at once
+- [x] Offer a clip again when it changed after its Short was exported
+- [x] Open the folder with the Shorts and YouTube's upload page when they are done
 - [x] Type a Short's title while reviewing, and name its file after it
 
 ## Later

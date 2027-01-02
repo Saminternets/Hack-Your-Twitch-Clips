@@ -29,7 +29,7 @@ When you end the recording, your browser opens on the first moment you marked, w
 
 1. Press **Space** to watch the clip.
 2. Drag its ends, or use the 5-second buttons, to change the length.
-3. Press **S** to save it or **X** to skip it. The next moment opens while the clip saves.
+3. Press **S** to save it or **X** to skip it. The next moment opens and plays while the clip saves.
 
 Press **T** to cut a clip close to its best part, at pauses in the sound. Press it again to go back.
 
@@ -41,8 +41,10 @@ Under the clip you can type a **Title on the Short** (**N**). The exported Short
 
 Once some clips are saved, two buttons above the list work on all of them:
 
-- **Export Shorts** makes a vertical video of each saved clip, with the layout, sound and captions you used last. Make the first Short yourself, so the clipper knows where your facecam is.
+- **Export Shorts** makes a vertical video of each saved clip, with the layout, sound and captions you used last. Make the first Short yourself, so the clipper knows where your facecam is. If you change a clip later, it is offered again.
 - **Join clips** puts them in one longer video, in the order they happened, and gives you the chapters to paste on YouTube.
+
+When either is done, **Open the folder** shows the files and **Upload to YouTube** opens YouTube's upload page, so you can drag them in.
 
 ## Moments it finds by itself
 

@@ -1,8 +1,7 @@
 import { type ChildProcess, fork } from "node:child_process";
 import { statSync } from "node:fs";
-import { constants, setPriority } from "node:os";
 import type { Answer, Task } from "./listener.ts";
-import { FFMPEG, lengthAndTracks, RECORDING_MS } from "./media.ts";
+import { FFMPEG, lengthAndTracks, RECORDING_MS, yieldToOthers } from "./media.ts";
 import { findMoments, type Heard, STRETCH_SECONDS, tighten } from "./moments.ts";
 import { BadRequest, load, readChat, readFound, readHeard, readSettings, saveFound, saveHeard } from "./recordings.ts";
 
@@ -82,12 +81,8 @@ function listen(task: Task, onProgress: (seconds: number) => void): Promise<Hear
 	return new Promise((done, failed) => {
 		const isBuilt = !import.meta.url.endsWith(".ts");
 		const child: ChildProcess = fork(new URL(isBuilt ? "./listener.cjs" : "./listener.ts", import.meta.url), { execArgv: [], stdio: "ignore", windowsHide: true });
-		try {
-			// Games and OBS go first. ffmpeg gets the same priority, because the listener starts it.
-			if (child.pid) setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
-		} catch {
-			// Then it runs like everything else.
-		}
+		// ffmpeg gets the same priority, because the listener starts it.
+		yieldToOthers(child.pid);
 		child.on("message", (answer: Answer) => {
 			if ("seconds" in answer) onProgress(answer.seconds);
 			else if ("heard" in answer) done(answer.heard);

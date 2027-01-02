@@ -77,7 +77,7 @@ function getModel(): Promise<void> {
 /** Writes down what is said on one audio track, word by word. Times are in seconds into the recording. */
 export async function listen(source: string, track: number, isMic: boolean, from: number, to: number): Promise<Word[]> {
 	await getModel();
-	const { stdout: samples } = await ffmpeg(["-v", "error", "-i", await sound(source, track, from, to), "-ac", "1", "-ar", String(RATE), "-f", "s16le", "-"], true);
+	const { stdout: samples } = await ffmpeg(["-v", "error", "-i", await sound(source, track, from, to), "-ac", "1", "-ar", String(RATE), "-f", "s16le", "-"], "now");
 	const spoken = findSpeech(new Int16Array(samples.buffer, samples.byteOffset, Math.floor(samples.length / 2)), isMic);
 	if (!spoken.length) return [];
 
@@ -151,7 +151,7 @@ async function transcribe(heard: string, length: number): Promise<Word[]> {
 		"format=json",
 		"destination=-",
 	].join(":");
-	const { code, stdout, stderr } = await ffmpeg(["-f", "s16le", "-ar", String(RATE), "-ac", "1", "-i", heard, "-af", filter, "-f", "null", "-"], true, folder);
+	const { code, stdout, stderr } = await ffmpeg(["-f", "s16le", "-ar", String(RATE), "-ac", "1", "-i", heard, "-af", filter, "-f", "null", "-"], "speech", folder);
 	if (/No such filter: 'whisper'|Option 'max_len' not found|Option not found/.test(stderr)) {
 		throw new Error("Captions need a newer ffmpeg. Open Terminal, run: winget upgrade Gyan.FFmpeg, then restart Stream Deck.");
 	}

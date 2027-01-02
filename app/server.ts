@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
@@ -91,6 +92,10 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		}
 		return json(res, 200, readSettings());
 	}
+	if (area === "folder" && req.method === "POST") {
+		openFolder(id === "shorts" ? shortsFolder() : readSettings().clipFolder);
+		return json(res, 200, {});
+	}
 	if (area === "speech") return json(res, 200, speechStatus());
 	if (area === "previews") {
 		const file = previewFile(id);
@@ -145,8 +150,8 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 			const { start, end, part } = clip;
 			const short = await readShort(req, end - start);
 			const name = titleAsName(findClip(id, item).short?.title) || `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
-			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, join(readSettings().clipFolder, "Shorts"), name, short);
-			recordExported(id, item, file);
+			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, shortsFolder(), name, short);
+			recordExported(id, item, file, { start, end });
 		} else throw new NotFound("Not found");
 		return json(res, 200, findClip(id, item));
 	}
@@ -167,6 +172,19 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	throw new NotFound("Not found");
 }
 
+const shortsFolder = () => join(readSettings().clipFolder, "Shorts");
+
+/** Shows a folder in Explorer, or what the computer has instead. */
+function openFolder(folder: string): void {
+	if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new NotFound("That folder isn't there any more.");
+	const program = { win32: "explorer.exe", darwin: "open" }[process.platform as string] ?? "xdg-open";
+	// Explorer says it failed even when it didn't, so only a program that can't start is a problem, and then nothing opens.
+	spawn(program, [folder], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+}
+
+/** Such as "Big play", or why the clipper suggested it. */
+const labelOf = ({ labels, found }: Clip): string => (labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(" and "));
+
 /** Reads the path of a video file, and makes sure it is one. */
 async function readVideo(req: IncomingMessage): Promise<string> {
 	const path = readPath(await body(req));
@@ -184,12 +202,13 @@ async function joinRecording({ id, startedAt, parts, clips }: Recording, input: 
 	if (chosen.length < 2) throw new BadRequest("Save at least two clips to join them.");
 	// The same seconds shouldn't come twice when clips overlap.
 	const shownUntil = new Map<number, number>();
-	const stretches = chosen.flatMap(({ part, start: wantedStart, end, labels, found, short }) => {
+	const stretches = chosen.flatMap((clip) => {
+		const { part, start: wantedStart, end, short } = clip;
 		const name = typeof short?.title === "string" ? short.title.replace(/\s+/g, " ").trim() : "";
 		const start = Math.max(wantedStart, shownUntil.get(part) ?? 0);
 		if (end - start < 1) return [];
 		shownUntil.set(part, end);
-		return [{ source: sourceOf(parts[part]!), start, end, label: name || (labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(", ")) }];
+		return [{ source: sourceOf(parts[part]!), start, end, label: name || labelOf(clip) }];
 	});
 	const file = await joinClips(stretches, readSettings().clipFolder, `${dayOf(startedAt)}Best moments`);
 	let at = 0;
@@ -245,7 +264,7 @@ function titleAsName(title: unknown): string {
 function clipName(startedAt: string, clip: Clip, partStartsAt: number): string {
 	const at = Math.floor(partStartsAt + (clip.presses[0] ?? clip.start));
 	const time = `${Math.floor(at / 3600)}-${pad(Math.floor(at / 60) % 60)}-${pad(at % 60)}`;
-	const label = clip.labels.join(" and ").replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Clip";
+	const label = labelOf(clip).replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Clip";
 	return `${dayOf(startedAt)}${label} ${time}`;
 }
 const pad = (value: number) => String(value).padStart(2, "0");

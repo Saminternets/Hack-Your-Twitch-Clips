@@ -32,7 +32,11 @@ const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log
 
 /** Opens a finished recording ready to edit. Its video starts loading while the browser does. */
 const review = async (id: string) => {
-	find(id); // So the moments nobody marked are ready soon, also when the page doesn't open.
+	try {
+		find(id); // So the moments nobody marked are ready soon, also when the page doesn't open.
+	} catch (error) {
+		log(`Could not look for moments: ${error instanceof Error ? error.message : error}`);
+	}
 	if (!reviewPage || !readSettings().openWhenFinished) return;
 	void prepareFirstClip(id).catch(() => {}); // The page shows the reason if this fails.
 	await streamDeck.system.openUrl(`${reviewPage}/#${id}`);
@@ -48,7 +52,15 @@ class ReviewAction extends SingletonAction {
 const recorder = new Recorder(new MarkerStore(), log, review);
 const chat = new Chat((weight) => recorder.chat(weight), log);
 /** Chat only matters while OBS is recording. */
-const followChat = () => chat.follow(recorder.isReady && readSettings().find !== "off" ? readSettings().channel : "");
+const followChat = () => {
+	try {
+		const { find, channel } = readSettings();
+		chat.follow(recorder.isReady && find !== "off" ? channel : "");
+	} catch (error) {
+		// Marks matter more than chat, so a problem here must not reach them.
+		log(`Could not follow the chat: ${error instanceof Error ? error.message : error}`);
+	}
+};
 
 const markActions = Object.entries(ACTIONS).map(([id, label]) => new MarkAction(`${PLUGIN}.${id}`, label, recorder, log));
 for (const action of markActions) streamDeck.actions.registerAction(action);

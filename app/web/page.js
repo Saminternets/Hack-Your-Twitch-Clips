@@ -39,6 +39,8 @@ const shape = (label) => {
 };
 /** Such as "Laughing, chat reacted". */
 const sentence = (reasons) => reasons.map((reason, i) => (i ? reason[0].toLowerCase() + reason.slice(1) : reason)).join(", ");
+/** A moment nobody marked is named by why it was suggested, until it gets a label. */
+const nameOf = (c) => (c.labels[0] === "Found" && c.found?.length ? sentence(c.found) : c.labels.join(", "));
 const describe = (c) => `${c.labels.join(", ")}${c.found?.length ? ` (${sentence(c.found)})` : ""}`;
 const isTyping = (target) => target.closest("input, select, dialog");
 
@@ -62,6 +64,11 @@ const partLength = (part) => {
 };
 const totalLength = () => startOf(recording.parts.length - 1) + partLength(recording.parts.length - 1);
 const clipPosition = (c) => startOf(c.part) + (c.presses[0] ?? c.start);
+/** Whether the clip has a Short that still matches it. */
+function hasShort({ start, end, short }) {
+	const { file, exported, title = "" } = short ?? {};
+	return Boolean(file) && (!exported || (exported.start === start && exported.end === end && exported.title === title));
+}
 /** What the person chose comes first, in order. Found moments stay after that, best first. */
 const inOrder = (a, b) => (a.found || b.found ? Number(Boolean(a.found)) - Number(Boolean(b.found)) : clipPosition(a) - clipPosition(b));
 
@@ -168,7 +175,7 @@ function draw() {
 	const found = done("new", recording.clips.filter((c) => c.found));
 	$("progress").textContent = `${done("saved")} saved, ${done("skipped")} skipped, ${done("new") - found} to go${found ? `, ${found} found for you` : ""}`;
 	const saved = recording.clips.filter((c) => c.status === "saved");
-	const withoutShort = saved.filter((c) => !c.short?.file);
+	const withoutShort = saved.filter((c) => !hasShort(c));
 	$("finish").hidden = !withoutShort.length && saved.length < 2;
 	$("all-shorts").hidden = !withoutShort.length;
 	$("all-shorts").textContent = `Export ${count(withoutShort.length, "Short")}`;
@@ -191,7 +198,7 @@ function draw() {
 
 	$("clips").replaceChildren(
 		...recording.clips.flatMap((c, i) => {
-			const state = c.saving ? "Saving" : { new: c.found?.length ? sentence(c.found) : "Not reviewed", saved: "Saved", skipped: "Skipped" }[c.status];
+			const state = c.saving ? "Saving" : { new: "Not reviewed", saved: "Saved", skipped: "Skipped" }[c.status];
 			const thumb = element("img", { alt: "", loading: "lazy", src: `/api/${at("parts", c.part, "thumbnail")}?from=${c.presses[0] ?? c.start}` });
 			thumb.onerror = () => (thumb.hidden = true);
 			const row = element(
@@ -201,8 +208,8 @@ function draw() {
 				element(
 					"span",
 					{ className: "sc-clip-main" },
-					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.short?.title?.trim() || c.labels.join(", ")),
-					element("span", { className: "sc-clip-state", textContent: c.short?.file ? `${state}, Short exported` : state }),
+					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.short?.title?.trim() || nameOf(c)),
+					element("span", { className: "sc-clip-state", textContent: hasShort(c) ? `${state}, Short exported` : c.short?.file ? `${state}, changed since its Short` : state }),
 				),
 				element(
 					"span",
@@ -541,7 +548,10 @@ async function save() {
 async function openNext() {
 	const index = recording.clips.indexOf(clip);
 	const next = [...recording.clips.slice(index + 1), ...recording.clips.slice(0, index)].find((c) => c.status === "new" && !c.saving);
-	if (next) await openClip(next);
+	if (!next) return;
+	await openClip(next);
+	// Reviewing goes on without another key. The page may not do this before the first click or key in it.
+	if (clip === next && view && !$("batch").open) await video.play().catch(() => {});
 }
 
 // Doing something with every saved clip
@@ -555,7 +565,7 @@ function openBatch(heading, text, close) {
 	$("batch-close").textContent = close;
 	$("batch-problems").replaceChildren();
 	$("batch-bar").hidden = $("batch-close").hidden = false;
-	$("chapters").hidden = $("copy-chapters").hidden = true;
+	$("chapters").hidden = $("copy-chapters").hidden = $("open-folder").hidden = $("upload").hidden = true;
 	share(0, 1);
 	$("batch").showModal();
 }
@@ -582,7 +592,7 @@ function makeShortAlone(id, c) {
 
 async function exportAll() {
 	const from = recording;
-	const clips = from.clips.filter((c) => c.status === "saved" && !c.short?.file);
+	const clips = from.clips.filter((c) => c.status === "saved" && !hasShort(c));
 	const { short } = await api("settings");
 	if (!short.facecam && short.last?.layout !== "game") {
 		return showProblem(new Error("Make the first Short yourself, so the clipper knows where your facecam is. Open a clip and press E. After that it can do the rest."));
@@ -599,7 +609,7 @@ async function exportAll() {
 			const file = await makeShortAlone(from.id, c);
 			stopped = !file;
 			if (stopped) break;
-			c.short = { ...c.short, file };
+			c.short = { ...c.short, file, exported: { start: c.start, end: c.end, title: c.short?.title ?? "" } };
 			made.push(file);
 		} catch (error) {
 			$("batch-problems").append(element("li", { textContent: `${name} was not exported. ${error.message}` }));
@@ -612,6 +622,13 @@ async function exportAll() {
 	$("batch-heading").textContent = `${count(made.length, "Short")} exported`;
 	$("batch-text").textContent = made.length ? `They are in ${made[0].replace(/[\\/][^\\/]*$/, "")}. Open a clip and press E to change one.` : "";
 	$("batch-close").textContent = "Done";
+	if (made.length) offerFolder("shorts");
+}
+
+/** Helps with what comes after exporting: finding the files and putting them on YouTube. */
+function offerFolder(name) {
+	$("open-folder").onclick = () => api(address("folder", name), "POST").catch((error) => ($("batch-text").textContent = explain(error)));
+	$("open-folder").hidden = $("upload").hidden = false;
 }
 
 async function joinSaved() {
@@ -623,6 +640,7 @@ async function joinSaved() {
 		const { file, chapters, seconds } = await api(at("joined"), "POST", { clips: clips.map((c) => c.id) });
 		$("batch-heading").textContent = `${count(chapters.length, "clip")} joined`;
 		$("batch-text").textContent = `Saved as ${file}`;
+		offerFolder("clips");
 		const fits = chapters.length >= CHAPTERS.least && chapters.every((chapter, i) => (chapters[i + 1]?.at ?? seconds) - chapter.at >= CHAPTERS.seconds);
 		if (fits) {
 			$("batch-text").textContent += ". Paste these lines in the video's description on YouTube to give it chapters. Better names get more clicks.";
