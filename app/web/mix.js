@@ -79,11 +79,42 @@ export function startMix(context, tracks, talking, levels, duck, offset = 0) {
 	};
 }
 
-/** The whole mix as a WAV file. */
-export async function renderMix(tracks, talking, levels, duck, seconds) {
+/** The middle of the loudest second, in seconds. */
+export function loudestMoment(buffers) {
+	const around = Math.round(0.5 / STEP);
+	const length = Math.max(0, ...buffers.map((buffer) => Math.floor(buffer.duration / STEP)));
+	const levels = Array.from({ length }, (_, i) => buffers.reduce((sum, buffer) => sum + loudness(buffer, i) ** 2, 0));
+	let [best, highest] = [0, -1];
+	for (let i = around; i < length - around; i++) {
+		let sum = 0;
+		for (let j = i - around; j < i + around; j++) sum += levels[j];
+		if (sum > highest) [highest, best] = [sum, i * STEP];
+	}
+	return best;
+}
+
+/** The whole mix as a WAV file. With a stretch to begin with, that plays first and then everything from the start. */
+export async function renderMix(tracks, talking, levels, duck, seconds, first) {
 	const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
 	startMix(context, tracks, talking, levels, duck);
-	return wav(await context.startRendering());
+	const all = await context.startRendering();
+	return wav(first ? beginWith(all, first) : all);
+}
+
+function beginWith(all, { from, to }) {
+	const [start, length] = [Math.round(from * RATE), Math.round((to - from) * RATE)];
+	const result = new AudioBuffer({ numberOfChannels: 2, length: length + all.length, sampleRate: RATE });
+	const fade = 0.01 * RATE; // So the cuts don't click.
+	for (const channel of [0, 1]) {
+		const part = all.getChannelData(channel).slice(start, start + length);
+		for (let i = 0; i < fade; i++) {
+			part[i] *= i / fade;
+			part[part.length - 1 - i] *= i / fade;
+		}
+		result.copyToChannel(part, channel);
+		result.copyToChannel(all.getChannelData(channel), channel, length);
+	}
+	return result;
 }
 
 function wav(buffer) {

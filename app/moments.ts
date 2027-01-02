@@ -115,7 +115,7 @@ function measure({ laugh, shout, speech, level }: Heard, chat: ChatMessage[]): S
 	const total = now.map((value, i) => {
 		let around = 0;
 		for (let d = 1; d <= reach; d++) around += ((now[i - d] ?? 0) + (now[i + d] ?? 0)) * (1 - d / (reach + 1));
-		return value + around * 0.4 + chatting[i]! * CHAT_SHARE;
+		return value + around * 0.7 + chatting[i]! * CHAT_SHARE;
 	});
 	return { laugh: laughing, shout: shouting, loud, chat: chatting, now, total };
 }

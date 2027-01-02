@@ -1,7 +1,7 @@
 import { $, address, api, clamp, element, explain, time } from "./common.js";
-import { captionAt, remakeCaptions } from "./captions.js";
+import { captionAt, remakeCaptions, wordStarts } from "./captions.js";
 import { drawPicture, drawText, HEIGHT, pieces, placeText, textImage, WIDTH } from "./frame.js";
-import { decode, renderMix, startMix, talkingCurve } from "./mix.js";
+import { decode, loudestMoment, renderMix, startMix, talkingCurve } from "./mix.js";
 
 const LONG_FOR_REELS = 60;
 const SHORT_LIMIT = 180;
@@ -18,6 +18,8 @@ const DEFAULTS = {
 	titleSeconds: 5,
 	captionStyle: "outline",
 	autoCaptions: true,
+	lightWords: true,
+	peekSeconds: 0,
 	captionX: WIDTH / 2,
 	captionY: 1120,
 	// Music is off, because YouTube and Instagram can block a video for it.
@@ -25,7 +27,7 @@ const DEFAULTS = {
 	duck: 60,
 };
 /** What belongs to one clip. Everything else carries over to the next Short. Caption times are in the recording. */
-const OWN = { title: "", x: WIDTH / 2, y: 760, captions: [], captioned: null };
+const OWN = { title: "", x: WIDTH / 2, y: 760, captions: [], captioned: null, peekAt: null };
 
 const video = $("video");
 const context = $("picture").getContext("2d");
@@ -127,7 +129,7 @@ async function loadSounds() {
 
 /** Keeps the design for this clip, and as the starting point for the next one. */
 function store() {
-	const { title, x, y, captions, captioned, ...last } = design;
+	const { title, x, y, captions, captioned, peekAt, ...last } = design;
 	const failed = (error) => showProblem(error);
 	api(at("clips", clip.id, "short"), "PUT", design).catch(failed);
 	api("settings", "PUT", { short: { ...shared, last } }).catch(failed);
@@ -158,6 +160,8 @@ function drawControls() {
 	for (const button of $("layouts").children) button.setAttribute("aria-pressed", String(button.dataset.layout === design.layout));
 	$("caption-style").value = design.captionStyle;
 	$("auto-captions").checked = design.autoCaptions;
+	$("light-words").checked = design.lightWords;
+	drawPeek();
 	const hasFacecam = design.layout === "facecam";
 	for (const control of document.querySelectorAll(".for-facecam")) control.hidden = !hasFacecam;
 	for (const [name, key] of Object.entries(PERCENTAGES)) $(name).value = String(Math.round(design[key] * 100));
@@ -167,7 +171,7 @@ function drawControls() {
 	const side = Math.round(Math.abs(design.gameX - 0.5) * 200);
 	slider($("game-x"), side ? `${side}% ${design.gameX < 0.5 ? "left" : "right"}` : "Center");
 
-	const length = Math.round(clipLength());
+	const length = Math.round(clipLength() + peekLength());
 	$("length").textContent =
 		length > SHORT_LIMIT ? `${length} seconds long, over the 3 minute limit for Shorts. Go back to make it shorter.`
 		: length > LONG_FOR_REELS ? `${length} seconds long. Clips under 60 seconds are easier to watch to the end.`
@@ -189,6 +193,9 @@ function useRoles() {
 	const mics = tracks.filter(({ role }) => role === "mic").map(({ buffer }) => buffer);
 	const canLower = mics.length > 0 && tracks.some(({ role }) => role === "game" || role === "music");
 	talking = canLower ? talkingCurve(mics) : null;
+	// What you said is a better guess at the best moment than what the game did.
+	loudest = loudestMoment(mics.length ? mics : tracks.map(({ buffer }) => buffer));
+	drawControls();
 
 	const makeSlider = (name, max, value, describe, set) => {
 		const input = element("input", { type: "range", min: "0", max: String(max), step: "5", value: String(value) });
@@ -247,15 +254,20 @@ const titleSeconds = () => design.titleSeconds || Infinity;
 // The two texts, with where each one's place is kept in the design.
 const TEXTS = {
 	title: { x: "x", y: "y", text: () => design.title, style: () => design.style },
-	caption: { x: "captionX", y: "captionY", text: (seconds) => captionAt(design.captions, clip.start + seconds)?.text ?? "", style: () => design.captionStyle },
+	caption: { x: "captionX", y: "captionY", text: (seconds) => captionAt(design.captions, clip.start + seconds)?.text ?? "", style: () => design.captionStyle, lit: litWord },
 };
+/** Which word of the caption is being said, as its number in the caption. */
+function litWord(seconds) {
+	const caption = design.lightWords && captionAt(design.captions, clip.start + seconds);
+	return caption ? Math.max(0, wordStarts(caption).findLastIndex((start) => start <= clip.start + seconds)) : undefined;
+}
 const textItem = (name, seconds) => {
-	const { x, y, text, style } = TEXTS[name];
-	return { text: text(seconds), style: style(), x: design[x], y: design[y] };
+	const { x, y, text, style, lit } = TEXTS[name];
+	return { text: text(seconds), style: style(), x: design[x], y: design[y], lit: lit?.(seconds) };
 };
-/** The texts on screen at a moment in the clip. */
-function textsAt(seconds) {
-	const title = seconds < titleSeconds() ? [textItem("title", seconds)] : [];
+/** The texts on screen at a moment in the clip, which comes this long after the Short began. */
+function textsAt(seconds, sinceStart) {
+	const title = sinceStart < titleSeconds() ? [textItem("title", seconds)] : [];
 	return [...title, textItem("caption", seconds)].filter(({ text }) => text.trim());
 }
 
@@ -275,13 +287,13 @@ function draw() {
 		handle.style.width = `${(width / WIDTH) * 100}%`;
 		handle.style.height = `${(height / HEIGHT) * 100}%`;
 		// While it is stopped, show the title even past its time, so it can be edited.
-		if (name === "caption" || video.paused || seconds < titleSeconds()) drawText(context, item);
+		if (name === "caption" || video.paused || sinceStart() < titleSeconds()) drawText(context, item);
 	}
 	const current = captionAt(design.captions, clip.start + seconds);
 	[...$("captions").children].forEach((row) => row.classList.toggle("is-current", row.caption === current));
-	$("now").textContent = minutes(seconds);
+	$("now").textContent = minutes(peeking ? 0 : seconds);
 	$("position").max = String(clipLength());
-	$("position").value = String(seconds);
+	$("position").value = String(peeking ? 0 : seconds);
 }
 
 $("title").oninput = () => {
@@ -428,6 +440,7 @@ function drawCaptionList() {
 			// Show the caption that is being corrected.
 			input.onfocus = () => {
 				video.pause();
+				peeking = false;
 				video.currentTime = offset + Math.max(0, caption.start - clip.start) + 0.01;
 			};
 			const row = element("li", {}, element("span", { className: "sc-time", textContent: minutes(Math.max(0, caption.start - clip.start)) }), input);
@@ -483,6 +496,53 @@ $("auto-captions").onchange = (event) => {
 	void captionsByItself().catch(showProblem);
 };
 $("caption-style").onchange = (event) => change({ captionStyle: event.target.value });
+
+$("light-words").onchange = (event) => change({ lightWords: event.target.checked });
+
+// Beginning with the best moment: a second or two of it plays first, and then the clip from its start.
+
+/** Whether the preview is playing that now. */
+let peeking = false;
+let loudest = 0;
+/** The moment to begin with, as a stretch of the clip. Nothing when it is turned off or the clip is too short for it. */
+function peek() {
+	const lasts = design.peekSeconds;
+	if (!lasts || clipLength() < lasts * 3) return null;
+	const middle = design.peekAt === null ? loudest : design.peekAt - clip.start;
+	const from = clamp(middle - lasts / 2, 0, clipLength() - lasts);
+	return { from, to: from + lasts };
+}
+/** Goes to the start of the clip if the preview was before it. */
+function stopPeeking() {
+	video.pause();
+	if (peeking) video.currentTime = offset;
+	peeking = false;
+}
+const peekLength = () => (peek() ? design.peekSeconds : 0);
+/** How long the Short has been playing. */
+const sinceStart = () => (peeking ? position() - peek().from : position() + peekLength());
+function drawPeek() {
+	$("peek-seconds").value = String(design.peekSeconds);
+	const stretch = peek();
+	$("peek-place").hidden = !design.peekSeconds;
+	$("peek-loudest").hidden = design.peekAt === null;
+	$("peek-status").textContent = !stretch
+		? "This clip is too short to begin with a part of it."
+		: `Begins with ${minutes(stretch.from)} to ${minutes(stretch.to)}, ${design.peekAt === null ? "the loudest part" : "the place you chose"}.`;
+}
+$("peek-seconds").onchange = (event) => {
+	stopPeeking();
+	change({ peekSeconds: Number(event.target.value) });
+};
+$("peek-here").onclick = () => {
+	const peekAt = clip.start + clamp(position(), 0, clipLength());
+	stopPeeking();
+	change({ peekAt });
+};
+$("peek-loudest").onclick = () => {
+	stopPeeking();
+	change({ peekAt: null });
+};
 
 // Where the facecam is
 
@@ -561,7 +621,11 @@ async function togglePlay() {
 	if (!video.paused) return video.pause();
 	audio ??= new AudioContext();
 	await audio.resume();
-	if (position() >= clipLength() - 0.1) await seek(0);
+	const isAtEnd = !peeking && position() >= clipLength() - 0.1;
+	if (peek() && (isAtEnd || position() < 0.05)) {
+		peeking = true;
+		await seek(peek().from);
+	} else if (isAtEnd) await seek(0);
 	await video.play();
 }
 function startSound() {
@@ -585,23 +649,38 @@ video.addEventListener("seeked", () => {
 });
 (function follow() {
 	if (!video.paused) {
-		if (position() >= clipLength()) video.pause();
+		if (peeking && !video.seeking && position() >= peek().to) {
+			peeking = false;
+			video.currentTime = offset;
+		} else if (position() >= clipLength()) video.pause();
 		else if (mix && Math.abs(audio.currentTime - mix.startedAt - position()) > MAX_DRIFT) startSound();
 		draw();
 	}
 	requestAnimationFrame(follow);
 })();
 $("play").onclick = togglePlay;
-$("position").oninput = (event) => (video.currentTime = offset + Number(event.target.value));
+$("position").oninput = (event) => {
+	peeking = false;
+	video.currentTime = offset + Number(event.target.value);
+};
 
 // Export
 
-/** The texts from start to end of the clip, as stretches in which nothing changes. */
+/** The texts from start to end of the Short, as stretches in which nothing changes. */
 function textTimeline() {
-	const length = clipLength();
-	const changes = [titleSeconds(), ...design.captions.flatMap(({ start, end }) => [start - clip.start, end - clip.start])];
-	const times = [...new Set([0, ...changes.filter((seconds) => seconds > 0 && seconds < length).map((seconds) => Math.round(seconds * 1000) / 1000), length])].sort((a, b) => a - b);
-	const stretches = times.slice(1).map((end, i) => ({ seconds: end - times[i], items: textsAt((times[i] + end) / 2) }));
+	const spoken = design.captions.flatMap((caption) => [caption.start, caption.end, ...(design.lightWords ? wordStarts(caption) : [])]).map((time) => time - clip.start);
+	let before = 0;
+	const parts = [peek(), { from: 0, to: clipLength() }].filter(Boolean);
+	const stretches = parts.flatMap(({ from, to }) => {
+		const begins = before - from;
+		const changes = [titleSeconds() - begins, ...spoken].filter((seconds) => seconds > from && seconds < to).map((seconds) => Math.round(seconds * 1000) / 1000);
+		const times = [...new Set([from, ...changes, to])].sort((a, b) => a - b);
+		before += to - from;
+		return times.slice(1).map((end, i) => {
+			const middle = (times[i] + end) / 2;
+			return { seconds: end - times[i], items: textsAt(middle, middle + begins) };
+		});
+	});
 	return stretches.some(({ items }) => items.length) ? stretches.filter(({ seconds }) => seconds >= 0.001) : [];
 }
 
@@ -621,7 +700,9 @@ async function exportShort() {
 			form.append("text", await textImage(items));
 			form.append("textSeconds", seconds.toFixed(3));
 		}
-		form.set("mix", await renderMix(tracks, talking, chosen.levels, chosen.duck, clipLength()));
+		const first = peek();
+		if (first) form.set("peek", JSON.stringify(first));
+		form.set("mix", await renderMix(tracks, talking, chosen.levels, chosen.duck, clipLength(), first));
 		const { short } = await api(at("clips", clip.id, "short"), "POST", form);
 		$("exported").textContent = `Exported as ${short.file}`;
 		tell({ file: short.file });

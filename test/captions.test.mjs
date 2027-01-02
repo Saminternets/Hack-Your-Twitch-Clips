@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { findSpeech, readWords, toRecordingTimes } from "../app/speech.ts";
-import { captionAt, remakeCaptions, toCaptions } from "../app/web/captions.js";
+import { captionAt, remakeCaptions, toCaptions, wordStarts } from "../app/web/captions.js";
 import { launchChrome, makeStream, mark, start, startReview, writeMarkers } from "./helpers.mjs";
 
 const line = (from, to, text) => `{"start":${from},"end":${to},"text":"${text}","language":"en"}\n`;
@@ -56,6 +56,18 @@ test("making captions again keeps the corrected ones", () => {
 	const captions = remakeCaptions(words, [{ start: 0, end: 2, text: "wrong" }, corrected]);
 	assert.deepEqual(captions.map(({ start, end, text }) => [start, end, text]), [[0, 2, "one two"], [2, 4, "Three, four"], [4, 6.2, "five six"]]);
 	assert.equal(captions[1], corrected);
+});
+
+test("each word of a caption keeps the time it was said, also after a correction", () => {
+	const [caption] = toCaptions([{ start: 1, end: 1.3, text: "He" }, { start: 1.3, end: 2.3, text: "said so" }]);
+	assert.deepEqual(wordStarts(caption).map((time) => time.toFixed(2)), ["1.00", "1.30", "1.97"]);
+	assert.deepEqual(wordStarts({ ...caption, text: "She says so" }), wordStarts(caption));
+	// With another number of words the times are spread out, still in order and inside the caption.
+	const guessed = wordStarts({ ...caption, text: "Then she said it" });
+	assert.equal(guessed.length, 4);
+	assert.ok(guessed.every((time, i) => time >= (guessed[i - 1] ?? caption.start) && time < caption.end));
+	// Captions from before the times were kept.
+	assert.equal(wordStarts({ start: 4, end: 6, text: "one two" })[0], 4);
 });
 
 const folder = mkdtempSync(join(tmpdir(), "captions-"));
@@ -148,6 +160,43 @@ test("captions come from the mic, can be corrected, and are in the exported vide
 		return Math.max(r, g, b) < 60;
 	};
 	assert.deepEqual([1, 5.2, 5.8, 6.6, 7.5, 8.2, 8.8, 9.6, 11].map(isPlate), [false, false, true, true, false, false, true, true, false]);
+});
+
+test("the word that is being said is lit, in the preview and in the exported video", async () => {
+	const at = async (seconds) => {
+		await page.$eval("#position", (input, value) => {
+			input.value = value;
+			input.dispatchEvent(new Event("input"));
+		}, String(seconds));
+		await pause(300);
+		// How much of each half of the caption is red.
+		return page.evaluate(() => {
+			const canvas = document.getElementById("picture");
+			const handle = document.getElementById("caption-handle").getBoundingClientRect();
+			const frame = canvas.getBoundingClientRect();
+			const scale = canvas.width / frame.width;
+			const count = (left) => {
+				const { data } = canvas.getContext("2d").getImageData((left - frame.left) * scale, (handle.top - frame.top) * scale, (handle.width / 2) * scale, handle.height * scale);
+				let red = 0;
+				for (let i = 0; i < data.length; i += 4) if (data[i] > 190 && data[i + 1] < 60) red++;
+				return red / (data.length / 4);
+			};
+			return [count(handle.left), count(handle.left + handle.width / 2)].map((share) => share > 0.15);
+		});
+	};
+	assert.deepEqual(await at(8.7), [true, false]); // Big
+	assert.deepEqual(await at(9.3), [false, true]); // jump
+	await page.click("#light-words");
+	assert.deepEqual(await at(8.7), [false, false]);
+	await page.click("#light-words");
+	await page.waitForNetworkIdle();
+
+	const { short } = (await review.call("recordings/stream")).body.clips[0];
+	const red = (seconds, x) => {
+		const [r, g] = execFileSync("ffmpeg", ["-v", "error", "-ss", String(seconds), "-i", short.file, "-frames:v", "1", "-vf", `format=rgb24,crop=200:100:${x}:${Math.round(short.captionY) - 50},scale=1:1:flags=area`, "-f", "rawvideo", "-"]);
+		return r > 90 && r > g + 40;
+	};
+	assert.deepEqual([red(8.7, 340), red(8.7, 560), red(9.3, 340), red(9.3, 560)], [true, false, false, true]);
 });
 
 test("moving the captions doesn't move the title", async () => {

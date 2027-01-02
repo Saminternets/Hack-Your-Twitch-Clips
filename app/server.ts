@@ -141,8 +141,8 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	if (action === "short") {
 		if (req.method === "PUT") saveShort(id, item, await body(req));
 		else if (req.method === "POST") {
-			const short = await readShort(req);
 			const { start, end, part } = clip;
+			const short = await readShort(req, end - start);
 			const name = `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
 			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, join(readSettings().clipFolder, "Shorts"), name, short);
 			recordExported(id, item, file);
@@ -283,7 +283,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
 }
 
 /** Reads an export: how to cut the picture, the sound mix, and images of the title and captions. */
-async function readShort(req: IncomingMessage): Promise<Short> {
+async function readShort(req: IncomingMessage, length: number): Promise<Short> {
 	if (!(Number(req.headers["content-length"]) <= MAX_UPLOAD)) throw new BadRequest("This clip is too long to export as a Short.");
 	const chunks: Buffer[] = [];
 	for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -303,7 +303,23 @@ async function readShort(req: IncomingMessage): Promise<Short> {
 	if (lasting.length !== images.length || !lasting.every((seconds) => seconds > 0 && seconds <= MAX_PREVIEW)) {
 		throw new BadRequest("The title and captions need a time each.");
 	}
-	return { pieces, mix, texts: images.map((image, i) => ({ image, seconds: lasting[i]! })) };
+	const peek = form.has("peek") ? readPeek(String(form.get("peek")), length) : undefined;
+	return { pieces, mix, ...(peek && { peek }), texts: images.map((image, i) => ({ image, seconds: lasting[i]! })) };
+}
+
+function readPeek(text: string, length: number): { from: number; to: number } {
+	const problem = new BadRequest("The beginning isn't valid.");
+	let input: { from?: unknown; to?: unknown } | null;
+	try {
+		input = JSON.parse(text);
+	} catch {
+		throw problem;
+	}
+	const { from, to } = input ?? {};
+	if (typeof from !== "number" || typeof to !== "number" || !(from >= 0 && to - from >= 0.1 && to <= length + 0.01)) {
+		throw problem;
+	}
+	return { from, to };
 }
 
 /** These numbers go into ffmpeg's filters, so nothing but sensible numbers gets through. */

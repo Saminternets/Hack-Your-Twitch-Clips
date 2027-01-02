@@ -45,6 +45,7 @@
 					</select>
 				</div>
 				<label class="sc-check"><input type="checkbox" id="auto-captions" /> Make them by itself for every clip</label>
+				<label class="sc-check"><input type="checkbox" id="light-words" /> Light up each word as it is said</label>
 				<p class="sc-muted small" id="caption-status" role="status"></p>
 				<ol id="captions"></ol>
 			</section>
@@ -90,6 +91,20 @@
 					<p class="sc-muted small">Say what OBS records on each track. It is remembered for every clip.</p>
 					<div id="track-list"></div>
 				</details>
+
+				<h2 class="heading"><label for="peek-seconds">Beginning</label></h2>
+				<select class="sc-field" id="peek-seconds">
+					<option value="0">Start at the start of the clip</option>
+					<option value="1">First show 1 second of the best moment</option>
+					<option value="2">First show 2 seconds of the best moment</option>
+				</select>
+				<div id="peek-place">
+					<p class="sc-muted small" id="peek-status"></p>
+					<div class="choices">
+						<button class="sc-btn sc-btn-quiet" id="peek-here">Use where the clip is now</button>
+						<button class="sc-btn sc-btn-quiet" id="peek-loudest">Use the loudest part</button>
+					</div>
+				</div>
 
 				<h2 class="heading">Export</h2>
 				<p id="length"></p>

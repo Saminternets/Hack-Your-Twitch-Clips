@@ -69,6 +69,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
 - [x] Automatic captions made on this computer, which you can correct (sim 15)
 - [x] Keep corrected lines when captions are made again (sim 32)
+- [x] Light up each word of a caption as it is said
+- [x] Begin a Short with a second or two of its best moment, so the hook comes first (sim 13)
 - [x] Say so when a clip became longer than its captions (sim 33)
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
@@ -77,8 +79,6 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 ## Later
 
 - [x] Combine saved clips into one longer horizontal video, with chapters for YouTube
-- [ ] Begin a Short with a second of its best moment, so the hook comes first (sim 13)
 - [ ] Support a hotkey or foot pedal (sim 9)
-- [ ] Light up each word of a caption as it is said
 - [ ] Save a poll or quiz question with each clip, to add in the YouTube app
 - [ ] Upload to YouTube as a private draft

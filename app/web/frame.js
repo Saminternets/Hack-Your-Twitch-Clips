@@ -151,6 +151,25 @@ export function placeText(context, { text: written, style, x, y }) {
 	};
 }
 
+/** Where the lit word is on each line. A word that was too long for one line is lit on all of its lines. */
+function litParts(context, lines, lit) {
+	let index = 0;
+	let letters = 0;
+	const words = lines.text.trim().split(/\s+/);
+	return lines.broken.map((line) => {
+		let before = "";
+		let found = null;
+		for (const part of line.split(" ")) {
+			if (index === lit) found = { from: context.measureText(before).width, width: context.measureText(part).width };
+			before += `${part} `;
+			letters += part.length;
+			if (letters >= words[index].length) [index, letters] = [index + 1, 0];
+		}
+		return found;
+	});
+}
+
+/** Draws a text. `lit` is the number of the word that is being said, counted from 0, if any. */
 export function drawText(context, item) {
 	const { size, lines, height, x, y } = placeText(context, item);
 	const { fill: plate, line, side } = STYLES[item.style];
@@ -171,6 +190,17 @@ export function drawText(context, item) {
 			context.strokeText(text, x, baseline);
 		}
 	});
+	if (item.lit !== undefined) {
+		setFont(context, size);
+		// Red stands out from both other styles, but not from itself.
+		context.fillStyle = item.style === "red" ? "#000000" : "#e5142b";
+		litParts(context, { text: item.text, broken: lines }, item.lit).forEach((part, i) => {
+			if (!part) return;
+			const left = x - context.measureText(lines[i]).width / 2 + part.from;
+			const [beside, tall] = [0.09 * size, 0.98 * size];
+			context.fillRect(left - beside, y - height / 2 + (i + 0.5) * line * size - tall / 2, part.width + 2 * beside, tall);
+		});
+	}
 	// Letters go on last, so no plate or outline covers the line above.
 	context.fillStyle = "#ffffff";
 	lines.forEach((text, i) => context.fillText(text, x, y - height / 2 + i * line * size + (line / 2 + 0.35) * size));

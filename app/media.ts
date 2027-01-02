@@ -220,10 +220,12 @@ export type Short = {
 	texts: { image: Uint8Array; seconds: number }[];
 	/** The finished sound mix, as a WAV. */
 	mix: Uint8Array;
+	/** A stretch of the clip to show first, in seconds from its start. The texts and the mix already begin with it. */
+	peek?: { from: number; to: number };
 };
 
 /** Makes the vertical video for Shorts and Reels. */
-export async function exportShort(source: string, start: number, end: number, folder: string, name: string, { pieces, texts, mix }: Short): Promise<string> {
+export async function exportShort(source: string, start: number, end: number, folder: string, name: string, { pieces, texts, mix, peek }: Short): Promise<string> {
 	const scratch = join(CACHE, randomUUID());
 	const mixFile = join(scratch, "mix.wav");
 	const textList = join(scratch, "texts.txt");
@@ -250,7 +252,8 @@ export async function exportShort(source: string, start: number, end: number, fo
 		});
 		const all = (label: string) => pieces.map((_, i) => `[${label}${i}]`).join("");
 		const filters = [
-			`[0:v:0]split=${pieces.length}${all("in")}`,
+			...(peek ? [`[${texts.length ? 3 : 2}:v:0]setpts=PTS-STARTPTS[first]`, "[0:v:0]setpts=PTS-STARTPTS[clip]", "[first][clip]concat=n=2:v=1:a=0[whole]"] : []),
+			`[${peek ? "whole" : "0:v:0"}]split=${pieces.length}${all("in")}`,
 			...cut,
 			`${all("piece")}${pieces.length > 1 ? `vstack=inputs=${pieces.length}` : "null"}[picture]`,
 			texts.length ? "[picture][2:v]overlay,format=yuv420p[video]" : "[picture]format=yuv420p[video]",
@@ -258,7 +261,8 @@ export async function exportShort(source: string, start: number, end: number, fo
 		];
 		return await writeClip(source, start, folder, name, [
 			"-ss", String(start), "-t", String(end - start), "-i", source, "-i", mixFile, ...(texts.length ? ["-f", "concat", "-safe", "0", "-i", textList] : []),
-			"-filter_complex", filters.join(";"), "-map", "[video]", "-map", "[audio]", "-t", String(end - start),
+			...(peek ? ["-ss", String(start + peek.from), "-t", String(peek.to - peek.from), "-i", source] : []),
+			"-filter_complex", filters.join(";"), "-map", "[video]", "-map", "[audio]", "-t", String(end - start + (peek ? peek.to - peek.from : 0)),
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
 		]);
 	} finally {
