@@ -1,9 +1,11 @@
-import { appendFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { defaultDirectory, type Entry } from "./markers.ts";
 
 /** Allowance for clock differences when matching a recording to a file. */
 const SLOP_MS = 2000;
+/** A video that stopped growing longer ago than this is from an earlier session. */
+const JUST_ENDED_MS = 10 * 60_000;
 
 export class MarkerStore {
 	private file: string | null = null;
@@ -45,6 +47,17 @@ export class MarkerStore {
 		return id;
 	}
 
+	/** Ends a recording that stopped while the plugin wasn't running, if that was just now. */
+	closeMissed(now = Date.now()): string | null {
+		const newest = this.newest();
+		if (this.file || !newest || newest.entries.at(-1)!.type === "stop") return null;
+		const path = newest.entries.findLast((entry) => "path" in entry && entry.path);
+		const video = path && "path" in path && path.path ? statSync(path.path, { throwIfNoEntry: false }) : undefined;
+		if (!video || now - video.mtimeMs > JUST_ENDED_MS) return null;
+		this.file = newest.file;
+		return this.close(null);
+	}
+
 	/** Forgets the current file without ending it, for when the connection to OBS drops. */
 	detach(): void {
 		this.file = null;
@@ -60,18 +73,24 @@ export class MarkerStore {
 	 * Without one, a recording that began after the file's last entry must be a different one.
 	 */
 	private findUnfinished(startedAt: number, path: string | null): string | null {
-		const newest = readdirSync(this.directory).filter((name) => name.endsWith(".jsonl")).sort().at(-1);
+		const newest = this.newest();
 		if (!newest) return null;
-		const file = join(this.directory, newest);
+		const { file, entries } = newest;
+		const last = entries.at(-1)!;
+		if (last.type === "stop") return null;
+		const known = entries.flatMap((entry) => ("path" in entry && entry.path ? [samePath(entry.path)] : []));
+		if (path && known.length) return known.includes(samePath(path)) ? file : null;
+		return startedAt <= Date.parse(last.at) + SLOP_MS ? file : null;
+	}
+
+	private newest(): { file: string; entries: Entry[] } | null {
 		try {
-			const entries = readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Entry);
-			const last = entries.at(-1)!;
-			if (last.type === "stop") return null;
-			const known = entries.flatMap((entry) => ("path" in entry && entry.path ? [samePath(entry.path)] : []));
-			if (path && known.length) return known.includes(samePath(path)) ? file : null;
-			return startedAt <= Date.parse(last.at) + SLOP_MS ? file : null;
+			const name = readdirSync(this.directory).filter((name) => name.endsWith(".jsonl")).sort().at(-1);
+			if (!name) return null;
+			const file = join(this.directory, name);
+			return { file, entries: readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Entry) };
 		} catch {
-			return null; // A half-written line: leave that file alone and start a new one.
+			return null; // No folder yet, or a half-written line: leave that file alone and start a new one.
 		}
 	}
 }

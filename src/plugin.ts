@@ -1,3 +1,5 @@
+import { subscribe } from "node:diagnostics_channel";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import streamDeck, { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
 import { readSettings } from "../app/recordings.ts";
@@ -12,6 +14,16 @@ const ACTIONS = { funny: "Funny", "big-play": "Big play", story: "Story", mark: 
 // Keep this at "info": "trace" would write the OBS password to the log.
 streamDeck.logger.setLevel("info");
 const log = (message: string) => void streamDeck.logger.info(message);
+
+// Stop when the Stream Deck app is gone, even if it crashed. A plugin left behind would keep the review page's
+// address and write to the same marker file as its replacement. The SDK doesn't say when its connection closes.
+const appPort = Number(process.argv[process.argv.indexOf("-port") + 1]);
+subscribe("net.client.socket", (message) => {
+	const { socket } = message as { socket: Socket };
+	socket.once("connect", () => {
+		if (socket.remotePort === appPort) socket.once("close", () => process.exit());
+	});
+});
 
 const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log);
 
@@ -39,6 +51,14 @@ recorder.onReadyChanged = () => {
 streamDeck.actions.registerAction(new ReviewAction());
 
 streamDeck.settings.onDidReceiveGlobalSettings<ObsSettings>((ev) => void recorder.configure(ev.settings));
+
+streamDeck.devices.onDeviceDidDisconnect(() => log("Stream Deck disconnected"));
+// Once a Stream Deck is plugged back in, its keys have to show what OBS is doing now.
+streamDeck.devices.onDeviceDidConnect(async () => {
+	log("Stream Deck connected");
+	await recorder.check();
+	for (const action of markActions) action.refresh();
+});
 
 await streamDeck.connect();
 await recorder.configure(await streamDeck.settings.getGlobalSettings<ObsSettings>());

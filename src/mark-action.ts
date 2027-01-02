@@ -35,7 +35,10 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 	}
 
 	override onWillAppear(ev: WillAppearEvent<MarkSettings>): void {
-		if (ev.action.isKey() && !this.flashes.has(ev.action.id)) this.showIdle(ev.action);
+		if (!ev.action.isKey() || this.flashes.has(ev.action.id)) return;
+		// A Stream Deck that dropped out in the middle of a press comes back still showing it.
+		if ("state" in ev.payload && ev.payload.state === SAVED) void ev.action.setState(READY);
+		this.showIdle(ev.action);
 	}
 
 	/** Redraws every key that isn't showing the result of a press. */
@@ -63,6 +66,8 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 			this.log(`Could not save a mark: ${error instanceof Error ? error.message : error}`);
 		}
 		clearTimeout(slow);
+
+		if (!result?.ok) this.log(`A press of ${label} saved nothing: ${result?.reason ?? "error"}`);
 
 		// Flip the key long enough to read the saved time, or the problem, then flip it back.
 		// Stream Deck's own check and alert would cover that text, so they aren't used.

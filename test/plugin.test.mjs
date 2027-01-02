@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
@@ -11,6 +11,8 @@ import { WebSocketServer } from "ws";
 const PLUGIN_DIR = resolve("com.saminternets.stream-clipper.sdPlugin");
 const UUID = "com.saminternets.stream-clipper";
 const PASSWORD = "secret";
+/** How often the plugin checks its connection to OBS. */
+const CHECK_MS = 5000;
 const cleanups = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -26,7 +28,7 @@ const stop = (server) =>
 		server.close(done);
 	});
 const until = async (check, what) => {
-	for (let i = 0; i < 200; i++) {
+	for (let i = 0; i < 400; i++) {
 		const value = check();
 		if (value) return value;
 		await new Promise((r) => setTimeout(r, 50));
@@ -36,12 +38,16 @@ const until = async (check, what) => {
 const sha = (text) => createHash("sha256").update(text).digest("base64");
 
 async function startObs({ port, active = true, duration = 0, chapters = true, path = "D:/Recordings/one.mp4" } = {}) {
-	const state = { active, duration, path, paused: false, delay: 0, chapters: [], identified: 0 };
+	const state = { active, duration, path, paused: false, delay: 0, chapters: [], identified: 0, silent: false };
 	const server = await listen(port);
+	const sockets = new Set();
 	server.on("connection", (socket) => {
+		if (state.silent) return;
+		sockets.add(socket);
 		const send = (op, d) => socket.send(JSON.stringify({ op, d }));
 		send(0, { obsWebSocketVersion: "5.6.0", rpcVersion: 1, authentication: { challenge: "c", salt: "s" } });
 		socket.on("message", async (raw) => {
+			if (state.frozen) return;
 			const { op, d } = JSON.parse(raw);
 			if (op === 1) {
 				if (d.authentication !== sha(sha(`${PASSWORD}s`) + "c")) return socket.close(4009, "Authentication failed.");
@@ -79,7 +85,16 @@ async function startObs({ port, active = true, duration = 0, chapters = true, pa
 			client.send(JSON.stringify({ op: 5, d: { eventType, eventIntent: 64, eventData } }));
 		}
 	};
-	state.stop = () => stop(server);
+	/** Stops answering and listening, but leaves the connections open. */
+	state.freeze = () => {
+		state.frozen = true;
+		server.close();
+	};
+	/** Cuts the connection while OBS keeps running. */
+	state.drop = () => {
+		for (const client of server.clients) client.terminate();
+	};
+	state.stop = () => (state.frozen ? sockets.forEach((socket) => socket.terminate()) : stop(server));
 	cleanups.push(state.stop);
 	return state;
 }
@@ -125,15 +140,31 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 		directory,
 		sent,
 		kill,
+		child,
+		closeApp: () => stop(server),
+		/** Sends the OBS port and password again, as the app does. */
+		sendSettings: () =>
+			socket.send(JSON.stringify({ event: "didReceiveGlobalSettings", payload: { settings: { port: String(obsPort), password } } })),
+		unplug(...actions) {
+			socket.send(JSON.stringify({ event: "deviceDidDisconnect", device: "deck" }));
+			for (const action of actions) {
+				socket.send(JSON.stringify({
+					event: "willDisappear", action: `${UUID}.${action}`, context: `key-${action}`, device: "deck",
+					payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} },
+				}));
+			}
+		},
+		plugIn: () =>
+			socket.send(JSON.stringify({ event: "deviceDidConnect", device: "deck", deviceInfo: { name: "Deck", size: { columns: 4, rows: 2 }, type: 9 } })),
 		entries: () =>
 			(existsSync(directory) ? readdirSync(directory) : [])
 				.sort()
 				.map((name) => readFileSync(join(directory, name), "utf8").trim().split("\n").map((line) => JSON.parse(line))),
 		/** Puts a button on the deck. */
-		show: (action) =>
+		show: (action, state = 0) =>
 			socket.send(JSON.stringify({
 				event: "willAppear", action: `${UUID}.${action}`, context: `key-${action}`, device: "deck",
-				payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} },
+				payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state, resources: {} },
 			})),
 		async press(action, settings = {}) {
 			const key = { action: `${UUID}.${action}`, context: `key-${action}`, device: "deck" };
@@ -357,4 +388,155 @@ test("the keys are dim unless OBS is recording", async () => {
 	await until(() => face() === "bright", "a bright key in the next recording");
 	await obs.stop();
 	await until(() => face() === DIM, "a dim key once OBS closes");
+});
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+test("the plugin stops when the app is gone, and the next one carries on with the recording", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const first = await startPlugin(obs.port);
+	await until(() => first.entries().length, "the marker file");
+	assert.equal((await first.press("funny")).ok, true);
+	await first.closeApp();
+	await until(() => first.child.exitCode !== null, "the plugin to stop");
+
+	const second = await startPlugin(obs.port, first.directory);
+	await connected(obs, 2);
+	await wait(200);
+	assert.equal((await second.press("story")).ok, true);
+	assert.deepEqual(second.entries().map((file) => file.map((e) => e.type)), [["start", "mark", "mark"]]);
+});
+
+test("a recording that ended while the app restarted still opens, but an old one doesn't", async () => {
+	for (const minutes of [0, 60]) {
+		const directory = mkdtempSync(join(tmpdir(), "clipper-"));
+		const path = join(mkdtempSync(join(tmpdir(), "video-")), "one.mkv");
+		const ended = new Date(Date.now() - minutes * 60_000);
+		writeFileSync(path, "");
+		utimesSync(path, ended, ended);
+		const at = new Date(Date.now() - 2 * 3_600_000).toISOString();
+		const id = at.replace(/[:.]/g, "-");
+		const lines = [{ type: "start", at, recordDirectory: null, path }, { type: "mark", at, label: "Funny", ms: 1000 }];
+		writeFileSync(join(directory, `${id}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+		const obs = await startObs({ active: false });
+		const plugin = await startPlugin(obs.port, directory);
+		await connected(obs);
+		const opened = () => plugin.sent.find((m) => m.event === "openUrl");
+		if (minutes) {
+			await wait(1000);
+			assert.equal(opened(), undefined);
+		} else {
+			assert.ok((await until(opened, "the page to open")).payload.url.endsWith(`#${id}`));
+			assert.equal(plugin.entries().flat().at(-1).type, "stop");
+		}
+	}
+});
+
+test("a key that dropped out in the middle of a press comes back ready", async () => {
+	const plugin = await startPlugin((await startObs()).port);
+	plugin.show("funny", 1);
+	await until(() => plugin.sent.some((m) => m.event === "setState" && m.context === "key-funny" && m.payload.state === 0), "the key to be ready");
+});
+
+// Unplugging the Stream Deck and plugging it back in
+
+const face = (plugin) => plugin.sent.findLast((m) => m.event === "setImage" && m.context === "key-funny")?.payload.image ?? "bright";
+
+test("the connection to OBS and the recording carry on while the Stream Deck is unplugged", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	plugin.plugIn();
+	assert.equal((await plugin.press("funny")).ok, true);
+	for (let i = 0; i < 3; i++) {
+		plugin.unplug("funny");
+		plugin.plugIn();
+		plugin.sendSettings();
+		assert.equal((await plugin.press("funny")).ok, true);
+	}
+	assert.equal(obs.identified, 1, "Nothing should have to connect to OBS again");
+	assert.deepEqual(plugin.entries().map((file) => file.map((e) => e.type)), [["start", "mark", "mark", "mark", "mark"]]);
+});
+
+test("keys show whether OBS is recording after the Stream Deck returns, even if the app doesn't announce them", async () => {
+	const obs = await startObs({ active: false });
+	const plugin = await startPlugin(obs.port);
+	await connected(obs);
+	plugin.show("funny");
+	await until(() => face(plugin) !== "bright", "a dim key");
+	plugin.unplug();
+	await wait(100);
+	const from = plugin.sent.length;
+	plugin.plugIn();
+	await until(() => plugin.sent.slice(from).some((m) => m.event === "setImage" && m.payload.image), "the key to be drawn again");
+	obs.active = true; // Without the event, as if it was missed.
+	plugin.unplug();
+	plugin.plugIn();
+	await until(() => face(plugin) === "bright", "a bright key");
+});
+
+test("plugging the Stream Deck back in connects to OBS at once if that connection was lost too", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	plugin.unplug();
+	obs.drop();
+	await wait(300);
+	const from = Date.now();
+	plugin.plugIn();
+	await connected(obs, 2);
+	assert.ok(Date.now() - from < 1000, "It should not wait for the next try");
+});
+
+test("a press connects to OBS first if the connection was lost, and still saves", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	obs.drop();
+	await wait(300);
+	assert.equal((await plugin.press("funny")).ok, true);
+	assert.equal(obs.identified, 2);
+	assert.deepEqual(plugin.entries().map((file) => file.map((e) => e.type)), [["start", "mark"]]);
+});
+
+test("the plugin gives up on a connection that OBS never answers, and tries again", async () => {
+	const obs = await startObs({ duration: 60_000 });
+	obs.silent = true;
+	const plugin = await startPlugin(obs.port);
+	await wait(1000);
+	obs.silent = false;
+	await until(() => plugin.entries().length, "the marker file");
+	assert.equal((await plugin.press("funny")).ok, true);
+});
+
+/** OBS crashes but stays behind frozen, with its connections open, and a new OBS takes over the port. */
+async function freezeAndReplace(obs, options) {
+	obs.freeze();
+	return startObs({ port: obs.port, ...options });
+}
+
+test("a press reaches the new OBS when a crashed one is still connected", async () => {
+	const old = await startObs({ duration: 60_000, path: "D:/Recordings/old.mp4" });
+	const plugin = await startPlugin(old.port);
+	await until(() => plugin.entries().length, "the marker file");
+	const obs = await freezeAndReplace(old, { duration: 5000, path: "D:/Recordings/new.mp4" });
+	const { ok } = await plugin.press("funny");
+	assert.equal(ok, true);
+	assert.equal(obs.identified, 1);
+	const file = plugin.entries().find(([start]) => start.path === "D:/Recordings/new.mp4");
+	assert.deepEqual(file.map((e) => e.type), ["start", "mark"]);
+});
+
+test("the plugin finds the new OBS by itself when a crashed one is still connected", async () => {
+	const old = await startObs({ active: false });
+	const plugin = await startPlugin(old.port);
+	await connected(old);
+	plugin.show("funny");
+	await until(() => face(plugin) !== "bright", "a dim key");
+	const obs = await freezeAndReplace(old, { duration: 5000 });
+	const from = Date.now();
+	await until(() => face(plugin) === "bright", "the key to show the new OBS is recording");
+	assert.ok(Date.now() - from < CHECK_MS + 6500);
+	assert.equal(obs.identified, 1);
+	assert.equal((await plugin.press("funny")).ok, true);
 });

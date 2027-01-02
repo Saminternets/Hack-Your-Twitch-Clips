@@ -15,7 +15,9 @@ You need Windows 10 or later, Stream Deck 7.1 or later, and OBS.
 4. Click any one of those keys and paste the OBS password. All the buttons share it.
 5. Start recording in OBS. The buttons turn from dim to bright. Press one. The key flips for a second and shows the recording time it saved.
 
-The buttons are dim while OBS is closed, paused or not recording. Press one then and it shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS takes over 5 seconds to answer. Nothing is saved in those cases. You can give any button its own label in its settings.
+The buttons are dim while OBS is closed, paused or not recording. Press one then and it shows **No OBS** if it can't connect, **Not recording** or **Paused** if OBS isn't recording right now, and **No reply** if OBS doesn't answer, even on a new connection. Nothing is saved in those cases. You can give any button its own label in its settings.
+
+You can unplug the Stream Deck and plug it back in, or restart OBS or the Stream Deck app, in the middle of a recording. The marked moments stay, and the keys show what OBS is doing as soon as they are back. If OBS freezes or crashes, the plugin notices within about 10 seconds and connects to the OBS that answers.
 
 OBS also gets a chapter marker with the same label. OBS writes those into Hybrid MP4 and Hybrid MOV recordings only.
 
