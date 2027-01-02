@@ -37,6 +37,8 @@ Click the line at the top to look anywhere else in the recording. Only the parts
 
 Saved clips are the full picture with every OBS audio track kept separate.
 
+Under the clip you can type a **Title on the Short** (**N**). The exported Short shows it and its file is named after it, which is also the title YouTube suggests when you upload it.
+
 Once some clips are saved, two buttons above the list work on all of them:
 
 - **Export Shorts** makes a vertical video of each saved clip, with the layout, sound and captions you used last. Make the first Short yourself, so the clipper knows where your facecam is.
@@ -51,9 +53,9 @@ When a recording ends, the clipper listens to it and suggests moments you didn't
 - If you told the Short editor which track is your mic, it listens to the mic too, which works better than one track with everything.
 - **Add a video** under your recordings opens any video file, such as an older recording or a downloaded stream.
 
-It goes by sound and chat, not by what happens in the game, so a great play in silence is only found if chat reacts. It can also take a shouting game character for you.
+It goes by sound and chat, not by what happens in the game, so a great play in silence is only found if chat reacts. It can also take a shouting game character for you. In tests with real laughing and shouting mixed into game sound, about four in five of its best suggestions were right, and about one in three moments was missed even in a long list.
 
-Laughing and shouting are recognized by [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet), a small neural network by Google that comes with the clipper and runs on your computer.
+Laughing and shouting are recognized by [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet), a small neural network by Google that comes with the clipper and runs on your computer. For laughing and shouting it was trained further on labelled clips from [Kinetics-700](https://github.com/cvdfoundation/kinetics-dataset), mixed with game sound.
 
 ## Make a Short
 

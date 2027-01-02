@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, test } from "node:test";
 import { loadHearing, RATE, REACH, recognize, SOUNDS, STRETCH } from "../app/hearing.ts";
 import { findMoments, STRETCH_SECONDS, tighten } from "../app/moments.ts";
@@ -22,10 +22,10 @@ function heard(seconds, events = []) {
 
 test("laughing and shouting are found, best first, and a loud game isn't", () => {
 	const moments = findMoments(heard(1800, [
-		{ from: 300, to: 304, laugh: 0.15 },
-		{ from: 900, to: 908, laugh: 0.6, shout: 0.3 },
+		{ from: 300, to: 304, laugh: 0.9 },
+		{ from: 900, to: 908, laugh: 0.97, shout: 0.6 },
 		{ from: 1200, to: 1206, level: -10, speech: 0 },
-		{ from: 1500, to: 1503, level: -12, speech: 0.9 },
+		{ from: 1500, to: 1505, level: -12, speech: 0.9 },
 	]));
 	assert.deepEqual(moments.map(({ at, reasons }) => [Math.round(at / 10) * 10, reasons[0]]), [[900, "Laughing"], [300, "Laughing"], [1500, "Got loud"]]);
 	const [best] = moments;
@@ -54,7 +54,7 @@ test("chat points to what happened before it", () => {
 
 test("tightening keeps the reaction, cuts in a pause and never makes a clip longer", () => {
 	const quiet = { from: 486.2, to: 486.8, level: -60 };
-	const long = heard(1200, [{ from: 500, to: 504, laugh: 0.5 }, quiet]);
+	const long = heard(1200, [{ from: 500, to: 504, laugh: 0.9 }, quiet]);
 	const { start, end } = tighten(long, [], 400, 550);
 	assert.ok(start >= quiet.from && start <= quiet.to, `${start} should be in the pause`);
 	assert.ok(end > 504 && end < 510);
@@ -63,17 +63,21 @@ test("tightening keeps the reaction, cuts in a pause and never makes a clip long
 	assert.ok(dull.start >= 100 && dull.start <= 102 && dull.end >= 138 && dull.end <= 140);
 });
 
-test("the network tells music from silence", async () => {
+test("the network tells shouting from music and silence", async () => {
 	await loadHearing();
-	const samples = new Float32Array(2 * STRETCH + REACH);
-	// A chord that is struck four times, then nothing.
+	const samples = new Float32Array(3 * STRETCH + REACH);
+	// A chord that is struck four times, then nothing, then a long "aah": a buzz, louder where a mouth lets it through.
 	for (let i = 0; i < STRETCH; i++) {
-		const sincePluck = (i / RATE) % 0.24;
-		for (const note of [262, 330, 392, 524, 660]) samples[i] += 0.08 * Math.exp(-6 * sincePluck) * Math.sin((2 * Math.PI * note * i) / RATE);
+		const t = i / RATE;
+		for (const note of [262, 330, 392, 524, 660]) samples[i] += 0.08 * Math.exp(-6 * (t % 0.24)) * Math.sin(2 * Math.PI * note * t);
+		const pitch = 300 + 20 * Math.sin(3 * t);
+		for (let k = 1; k * pitch < 5000; k++) {
+			const open = [950, 1500, 2900].reduce((sum, place) => sum + 1 / (1 + ((k * pitch - place) / 90) ** 2), 0);
+			samples[2 * STRETCH + i] += (0.2 * open * Math.sin(2 * Math.PI * k * pitch * t)) / Math.sqrt(k);
+		}
 	}
-	const [chord, silence] = recognize(samples, [0, STRETCH]);
-	assert.ok(chord[SOUNDS.indexOf("music")] > 0.5, `${chord}`);
-	assert.ok(silence[SOUNDS.indexOf("music")] < 0.2 && silence[SOUNDS.indexOf("laughter")] < 0.05, `${silence}`);
+	const [chord, silence, shout] = recognize(samples, [0, STRETCH, 2 * STRETCH]).map((sounds) => sounds[SOUNDS.indexOf("shouting")]);
+	assert.ok(shout > 0.6 && chord < 0.1 && silence < 0.1, `${[shout, chord, silence]}`);
 });
 
 const folder = mkdtempSync(join(tmpdir(), "find-"));
@@ -117,7 +121,8 @@ test("a recording is listened to once, with its chat", async () => {
 	assert.match((await call("recordings/chatty")).body.finding.state, /waiting|listening/);
 	assert.deepEqual(await listened("chatty"), { state: "done" });
 	const { clips } = (await call("recordings/chatty")).body;
-	assert.deepEqual(clips.map((c) => [c.labels, c.found]), [[["Found"], ["Chat reacted"]]]);
+	// The tones in the video can sound a little like something too, depending on the version of ffmpeg.
+	assert.deepEqual(clips.map((c) => [c.labels, c.found[0]]), [[["Found"], "Chat reacted"]]);
 	assert.ok(clips[0].start < 78 && clips[0].end <= 90);
 	const { mtimeMs } = statSync(join(folder, "chatty.heard-0.json"));
 	assert.deepEqual((await call("recordings/chatty/finding")).body, { state: "done" });
@@ -219,7 +224,7 @@ test("a recording without marks opens on what was found, while the page is open"
 	await open("later", async (page, text) => {
 		await page.waitForSelector("#clips .sc-clip[aria-current]");
 		assert.equal(await text("#clips h2"), "Found for you, best first");
-		assert.equal(await text(".sc-clip-state"), "Chat reacted");
+		assert.match(await text(".sc-clip-state"), /^Chat reacted/);
 		assert.equal(await page.$eval("#finding", (element) => element.hidden), true);
 	});
 });
@@ -248,6 +253,15 @@ test("all saved clips become Shorts in one go, once the layout is known", async 
 		await page.click("#all-shorts");
 		await page.waitForSelector("#problem", { visible: true });
 		assert.match(await text("#problem"), /^Make the first Short yourself/);
+		// A title can be given here already, and the file is called that.
+		const title = (await call("recordings/batch")).body.clips[0].id;
+		await page.click("#clips .sc-clip");
+		await page.keyboard.press("n");
+		await page.keyboard.type('Wait: did he "see" that?');
+		await page.keyboard.press("Enter");
+		await page.waitForNetworkIdle();
+		assert.equal((await call("recordings/batch")).body.clips.find((c) => c.id === title).short.title, 'Wait: did he "see" that?');
+		assert.match(await text("#clips"), /Wait: did he/);
 		await settings({ short: { facecam: { x: 20 / 640, y: 240 / 360, w: 160 / 640, h: 100 / 360 } } });
 		await page.click("#all-shorts");
 		await page.waitForFunction(() => document.getElementById("batch-close").textContent === "Done");
@@ -256,5 +270,10 @@ test("all saved clips become Shorts in one go, once the layout is known", async 
 	});
 	const { clips } = (await call("recordings/batch")).body;
 	assert.deepEqual(clips.map((c) => Boolean(c.short?.file && existsSync(c.short.file))), [true, true, false]);
+	assert.equal(basename(clips[0].short.file), "Wait did he see that.mp4");
+	assert.match(basename(clips[1].short.file), /^2026-.* Big play 0-01-10 Short\.mp4$/);
+	const patch = (title) => call("recordings/batch/clips/1/short", "PATCH", { title });
+	assert.equal((await patch("x".repeat(121))).status, 400);
+	assert.equal((await patch("Other")).body.short.file, clips[0].short.file);
 	await settings();
 });

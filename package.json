@@ -1,6 +1,6 @@
 {
   "name": "hack-your-twitch-clips",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Mark stream moments from a Stream Deck, then turn them into Shorts and Reels",
   "license": "MIT",
   "private": true,
@@ -21,7 +21,8 @@
     "@elgato/streamdeck": "^3.0.9",
     "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tensorflow/tfjs-core": "^4.22.0",
-    "obs-websocket-js": "^5.0.9"
+    "obs-websocket-js": "^5.0.9",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@elgato/cli": "^1.10.8",
@@ -30,10 +31,10 @@
     "@rollup/plugin-typescript": "^12.4.0",
     "@tsconfig/node24": "^24.0.6",
     "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
     "puppeteer": "^26.3.0",
     "rollup": "^5.2.1",
     "tslib": "^2.9.1",
-    "typescript": "^5.9.3",
-    "ws": "^8.23.4"
+    "typescript": "^5.9.3"
   }
 }

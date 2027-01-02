@@ -103,7 +103,7 @@ test("the exported video is vertical, looks like the preview and is as loud as Y
 	await page.keyboard.press("Tab");
 
 	const file = await exported();
-	assert.equal(basename(file), "2026-01-31 Funny 0-00-30 Short.mp4");
+	assert.equal(basename(file), "He did not just do that.mp4"); // YouTube suggests this as the title.
 	assert.equal(dirname(file), join(clipFolder, "Shorts"));
 	const { streams, format } = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file]));
 	assert.deepEqual(streams.map((s) => s.codec_type), ["video", "audio"]);

@@ -28,21 +28,24 @@ const QUIET = 25;
 /** Loudness alone says little, since games are loud too. It says more while someone is talking. */
 const LOUD_SHARE = 0.1;
 const LOUD_SHARE_TALKING = 0.8;
-/**
- * In a mix with a game the network is rarely sure of a laugh, but without one it says almost zero.
- * So even a little is a sign: this much counts for nothing, and this much in full.
- */
-const HEARD = { from: 0.02, to: 0.4 };
+/** How sure the network has to be for it to count, and how much surer counts in full. Measured in odds, as being 99% sure is a lot more than 90%. */
+const HEARD_FROM = 0.1;
+const MUCH_SURER = 5;
 /** Reactions within about this many seconds belong together. */
-const TOGETHER = 4;
+const TOGETHER = 6;
+/** A reaction that lasts is better than a short one. This is how much the seconds around count. */
+const AROUND = 1.1;
 /** Chat answers this many seconds after something happens: the stream's delay, then typing. */
 const CHAT_DELAY = { from: 4, to: 28 };
 /** This much more chat than usual counts in full. */
 const MUCH_CHAT = 8;
 const CHAT_SHARE = 1.2;
+const SOUND_SHARE = 0.2;
+/** A second reason is only given when it is at least this strong. */
+const ALSO = 0.4;
 /** Moments closer than this are the same one. */
 const APART = 40;
-const LOWEST_SCORE = 0.55;
+const LOWEST_SCORE = 0.4;
 /** More than anyone would look through. */
 const MOST_PER_HOUR = 20;
 
@@ -100,7 +103,8 @@ function measure({ laugh, shout, speech, level }: Heard, chat: ChatMessage[]): S
 		return values.map((value, i) => value - usual[i]!);
 	};
 	const clear = (values: number[]) => aboveUsual(values).map((value) => Math.max(0, value));
-	const sure = (share: number) => Math.min(1, Math.max(0, Math.log(share / HEARD.from + 1e-9) / Math.log(HEARD.to / HEARD.from)));
+	const odds = (share: number) => Math.log((share + 1e-4) / (1.0001 - share));
+	const sure = (share: number) => Math.max(0, (odds(share) - odds(HEARD_FROM)) / MUCH_SURER);
 	const laughing = clear(laugh.map(sure));
 	const shouting = clear(shout.map(sure));
 	const audible = (levels.toSorted((a, b) => b - a)[Math.floor(levels.length / 20)] ?? 0) - QUIET;
@@ -110,12 +114,11 @@ function measure({ laugh, shout, speech, level }: Heard, chat: ChatMessage[]): S
 	});
 	const chatting = chatAbout(chat, laugh.length);
 	const now = laughing.map((value, i) => value + shouting[i]! + loud[i]!);
-	// Several reactions close together are better than one, but don't count in full.
 	const reach = Math.round(TOGETHER / STRETCH_SECONDS);
 	const total = now.map((value, i) => {
 		let around = 0;
 		for (let d = 1; d <= reach; d++) around += ((now[i - d] ?? 0) + (now[i + d] ?? 0)) * (1 - d / (reach + 1));
-		return value + around * 0.7 + chatting[i]! * CHAT_SHARE;
+		return (value + around * AROUND) * SOUND_SHARE + chatting[i]! * CHAT_SHARE;
 	});
 	return { laugh: laughing, shout: shouting, loud, chat: chatting, now, total };
 }
@@ -148,7 +151,7 @@ function reasonsFor({ laugh, shout, loud, chat }: Signals, i: number): Reason[] 
 		["Got loud", most(loud) * 0.6],
 	];
 	strengths.sort((a, b) => b[1] - a[1]);
-	return strengths.filter(([, strength], rank) => rank === 0 || strength > 0.2).map(([reason]) => reason);
+	return strengths.filter(([, strength], rank) => rank === 0 || strength > ALSO).map(([reason]) => reason);
 }
 
 /** Takes in every reaction around the strongest one, with room before it, and cuts in pauses. */

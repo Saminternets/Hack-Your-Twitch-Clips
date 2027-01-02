@@ -4,7 +4,7 @@ import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
 import { find, suggestTimes } from "./finder.ts";
 import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, joinClips, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
-import { addClip, addRecording, BadRequest, type Clip, FOUND, isFile, listIds, load, readPath, readSettings, readTimes, type Recording, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
+import { addClip, addRecording, BadRequest, type Clip, FOUND, isFile, listIds, load, readPath, readSettings, readTimes, type Recording, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort, saveTitle } from "./recordings.ts";
 import { listen, speechStatus } from "./speech.ts";
 
 const FIRST_PORT = Number(process.env.PORT) || 4710;
@@ -140,10 +140,11 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	}
 	if (action === "short") {
 		if (req.method === "PUT") saveShort(id, item, await body(req));
+		else if (req.method === "PATCH") saveTitle(id, item, await body(req));
 		else if (req.method === "POST") {
 			const { start, end, part } = clip;
 			const short = await readShort(req, end - start);
-			const name = `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
+			const name = titleAsName(findClip(id, item).short?.title) || `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
 			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, join(readSettings().clipFolder, "Shorts"), name, short);
 			recordExported(id, item, file);
 		} else throw new NotFound("Not found");
@@ -183,11 +184,12 @@ async function joinRecording({ id, startedAt, parts, clips }: Recording, input: 
 	if (chosen.length < 2) throw new BadRequest("Save at least two clips to join them.");
 	// The same seconds shouldn't come twice when clips overlap.
 	const shownUntil = new Map<number, number>();
-	const stretches = chosen.flatMap(({ part, start: wantedStart, end, labels, found }) => {
+	const stretches = chosen.flatMap(({ part, start: wantedStart, end, labels, found, short }) => {
+		const name = typeof short?.title === "string" ? short.title.replace(/\s+/g, " ").trim() : "";
 		const start = Math.max(wantedStart, shownUntil.get(part) ?? 0);
 		if (end - start < 1) return [];
 		shownUntil.set(part, end);
-		return [{ source: sourceOf(parts[part]!), start, end, label: labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(", ") }];
+		return [{ source: sourceOf(parts[part]!), start, end, label: name || (labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(", ")) }];
 	});
 	const file = await joinClips(stretches, readSettings().clipFolder, `${dayOf(startedAt)}Best moments`);
 	let at = 0;
@@ -229,6 +231,14 @@ function findClip(id: string, clipId: string): Clip {
 function sourceOf({ path, found }: { path: string | null; found: boolean }): string {
 	if (!path || !found) throw new NotFound("The recording has moved.");
 	return path;
+}
+
+/** YouTube suggests a file's name as the title of the video, so a Short is named after its title. */
+function titleAsName(title: unknown): string {
+	if (typeof title !== "string") return "";
+	// Windows doesn't allow these signs, nor a dot at the end or the names of old devices.
+	const name = title.replace(/[<>:"/\\|?*\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100).replace(/[. ]+$/, "");
+	return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? "" : name;
 }
 
 /** Such as "2026-01-31 Big play 1-02-03": the stream's date, the label and the time in the recording. */

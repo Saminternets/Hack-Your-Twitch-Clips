@@ -9,7 +9,7 @@ import { BadRequest, load, readChat, readFound, readHeard, readSettings, saveFou
 // Looks for good moments in finished recordings, one at a time, in a process of its own.
 
 /** Raised when better results are worth listening to a recording again. */
-const VERSION = 1;
+const VERSION = 2;
 
 export type Finding =
 	| { state: "off" | "recording" | "waiting" | "done" }

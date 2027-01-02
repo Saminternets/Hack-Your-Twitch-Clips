@@ -75,6 +75,7 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
 - [x] Export all saved clips at once
+- [x] Type a Short's title while reviewing, and name its file after it
 
 ## Later
 

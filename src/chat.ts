@@ -1,5 +1,6 @@
 // Notices when a Twitch channel's chat reacts. Anyone can read chat, so this needs no sign-in.
 // Only the time of a message and how much of a reaction it was are kept, never its words or who wrote it.
+import WebSocket from "ws";
 
 const ADDRESS = process.env.TWITCH_CHAT_URL ?? "wss://irc-ws.chat.twitch.tv:443";
 const RETRY_MS = 15_000;

@@ -13,10 +13,7 @@ export const STRETCH = 0.96 * RATE;
 /** Samples needed after a stretch, because the last window reaches past it. */
 export const REACH = 240;
 /** The sounds it knows here, in the order they are stored. */
-export const SOUNDS = [
-	"speech", "shout", "bellow", "whoop", "yell", "scream", "laughter", "giggle", "snicker", "belly laugh", "chuckle",
-	"gasp", "clapping", "cheering", "applause", "music",
-] as const;
+export const SOUNDS = ["speech", "laughing", "shouting"] as const;
 
 const WINDOW = 400;
 const HOP = 160;

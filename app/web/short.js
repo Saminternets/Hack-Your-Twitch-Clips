@@ -50,7 +50,11 @@ let captioning = Promise.resolve();
 const clipLength = () => clip.end - clip.start;
 const position = () => video.currentTime - offset;
 const at = (...parts) => address("recordings", recording.id, ...parts);
-const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+/** A player can stop a hair before the time it was asked for, and that shouldn't show as a second less. */
+const minutes = (time) => {
+	const seconds = Math.floor(time + 0.001);
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
 
 /** Whether the clip page opened this to export a Short with the usual design, without anyone looking. */
 const isAlone = location.search === "?alone";

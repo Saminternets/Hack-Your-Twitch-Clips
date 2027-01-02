@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, type Stats, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rename } from "./rename.ts";
 
 export const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const CACHE = join(tmpdir(), "hack-your-twitch-clips");
@@ -82,7 +83,7 @@ function cached(source: string, settings: string, extension: string, args: strin
 			const partial = join(CACHE, `${key}.partial.${extension}`);
 			const { code, stderr } = await ffmpeg(["-v", "error", "-y", ...args, partial], urgent);
 			if (code !== 0 || !existsSync(partial)) throw new Error(`ffmpeg could not read the video. ${stderr.trim().split("\n").at(-1) ?? ""}`);
-			renameSync(partial, file);
+			rename(partial, file);
 			cleanCache();
 			return file;
 		})().finally(() => jobs.delete(key));
@@ -194,7 +195,7 @@ async function writeFile(folder: string, name: string, args: string[]): Promise<
 		if (!(await inspect(partial)).length) throw new Error("There is no video at those times.");
 		let file = join(folder, `${name}.mp4`);
 		for (let copy = 2; existsSync(file); copy++) file = join(folder, `${name} (${copy}).mp4`);
-		renameSync(partial, file);
+		rename(partial, file);
 		return file;
 	} finally {
 		rmSync(partial, { force: true });

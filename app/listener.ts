@@ -11,12 +11,7 @@ const BATCH = 16;
 const LEVEL_STEP = LEVEL_SECONDS * RATE;
 /** Quieter than this, in decibels, there is nothing to recognize. */
 const SILENCE = -60;
-const groups = {
-	laugh: ["laughter", "giggle", "snicker", "belly laugh", "chuckle"],
-	shout: ["shout", "bellow", "whoop", "yell", "scream", "gasp", "cheering"],
-	speech: ["speech"],
-} satisfies Record<string, (typeof SOUNDS)[number][]>;
-const indexes = Object.entries(groups).map(([name, sounds]) => [name as keyof typeof groups, sounds.map((sound) => SOUNDS.indexOf(sound))] as const);
+const indexes = ([["speech", "speech"], ["laugh", "laughing"], ["shout", "shouting"]] as const).map(([name, sound]) => [name, SOUNDS.indexOf(sound)] as const);
 
 async function listenTo({ ffmpeg, source, tracks }: Task, onProgress: (seconds: number) => void): Promise<Heard> {
 	await loadHearing();
@@ -48,8 +43,8 @@ async function listenTo({ ffmpeg, source, tracks }: Task, onProgress: (seconds: 
 			return starts.map((from) => results[audible.indexOf(from)]);
 		});
 		for (let i = 0; i < stretches; i++) {
-			for (const [name, sounds] of indexes) {
-				const most = Math.max(0, ...scores.flatMap((track) => (track[i] ? sounds.map((sound) => track[i]![sound]!) : [])));
+			for (const [name, sound] of indexes) {
+				const most = Math.max(0, ...scores.map((track) => track[i]?.[sound] ?? 0));
 				heard[name].push(Math.round(most * 1000) / 1000);
 			}
 		}

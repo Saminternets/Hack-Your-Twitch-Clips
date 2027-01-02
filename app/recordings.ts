@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { ADDED, defaultDirectory, type Entry, LOOK_BACK, marksIn } from "../src/markers.ts";
 import type { ChatMessage, Heard, Moment, Reason } from "./moments.ts";
+import { rename } from "./rename.ts";
 
 /** Seconds to include before and after a press. Stories take longer to tell than jokes. */
 const WINDOWS: Record<string, { before: number; after: number }> = {
@@ -216,6 +217,15 @@ export function saveShort(id: string, clip: string, input: unknown): void {
 	writeReview(id, review);
 }
 
+/** Changes only the title, since the rest of the design belongs to the page that makes the Short. */
+export function saveTitle(id: string, clip: string, input: unknown): void {
+	const { title } = readObject(input);
+	if (typeof title !== "string" || title.length > 120) throw new BadRequest("A title can have up to 120 characters.");
+	const review = readReview(id);
+	review.shorts = { ...review.shorts, [clip]: { ...review.shorts?.[clip], title } };
+	writeReview(id, review);
+}
+
 export function recordExported(id: string, clip: string, file: string): void {
 	const review = readReview(id);
 	review.shorts = { ...review.shorts, [clip]: { ...review.shorts?.[clip], file } };
@@ -360,5 +370,5 @@ const writeReview = (id: string, review: Review): void => writeJson(reviewFile(i
 
 function writeJson(file: string, data: unknown): void {
 	writeFileSync(`${file}.tmp`, JSON.stringify(data, null, "\t"));
-	renameSync(`${file}.tmp`, file);
+	rename(`${file}.tmp`, file);
 }

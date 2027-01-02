@@ -37,6 +37,9 @@ a.sc-btn { text-decoration: none; }
 .read { justify-content: space-between; margin: var(--space-3) 0; }
 .read .sc-btn { min-height: 36px; padding: 0 10px; }
 
+.short-title { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+.short-title span { flex: none; }
+
 #clips { max-height: calc(100vh - 250px); overflow-y: auto; }
 #clips h2 { padding: var(--space-4) var(--space-4) var(--space-2); }
 #clips li:first-child h2 { padding-top: 0; }

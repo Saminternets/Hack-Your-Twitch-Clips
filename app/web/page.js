@@ -201,7 +201,7 @@ function draw() {
 				element(
 					"span",
 					{ className: "sc-clip-main" },
-					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.labels.join(", ")),
+					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.short?.title?.trim() || c.labels.join(", ")),
 					element("span", { className: "sc-clip-state", textContent: c.short?.file ? `${state}, Short exported` : state }),
 				),
 				element(
@@ -225,6 +225,7 @@ function draw() {
 	const labels = [...new Set([...(joined ? [joined] : []), ...LABELS])];
 	$("label").replaceChildren(...labels.map((label) => element("option", { textContent: label })));
 	$("label").value = joined ?? "Mark";
+	if (document.activeElement !== $("short-title")) $("short-title").value = clip?.short?.title ?? "";
 	$("skip").disabled = !clip?.id;
 	$("skip").firstChild.data = clip?.status === "skipped" ? "Bring back " : "Skip ";
 	$("save").firstChild.data = clip?.status === "saved" ? "Save again " : "Save clip ";
@@ -406,6 +407,15 @@ function store(changes) {
 	});
 }
 
+/** Keeps what the clip's Short is called, without touching the rest of its design. */
+function storeTitle(target, title) {
+	target.short = { ...target.short, title };
+	draw();
+	if (!target.id) return; // Goes along when the clip is added.
+	const path = at("clips", target.id, "short");
+	storing = storing.then(() => api(path, "PATCH", { title }).catch(showSaveProblem));
+}
+
 function moveEdge(edge, seconds) {
 	clip[edge] = edge === "start" ? clamp(seconds, view.from, clip.end - 1) : clamp(seconds, clip.start + 1, view.to);
 	drawTrim();
@@ -481,6 +491,7 @@ async function addIfNew(added, to) {
 	const { id } = await api(address("recordings", to.id, "parts", part, "clips"), "POST", { start, end, label: labels[0] });
 	added.id = id;
 	to.clips.push(added);
+	if (added.short?.title) storeTitle(added, added.short.title);
 	to.clips.sort(inOrder);
 }
 
@@ -712,6 +723,11 @@ $("label").onchange = (event) => {
 	event.target.blur(); // Otherwise the next key would pick another label, not save the clip.
 };
 
+$("short-title").onchange = (event) => clip && storeTitle(clip, event.target.value.trim());
+$("short-title").onkeydown = (event) => {
+	if (event.key === "Enter" || event.key === "Escape") event.target.blur(); // So the shortcuts work again.
+};
+
 document.addEventListener("keydown", (event) => {
 	if (!clip || isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
 	const step = (by) => {
@@ -724,6 +740,7 @@ document.addEventListener("keydown", (event) => {
 		x: skip,
 		e: makeShort,
 		t: tighten,
+		n: () => $("short-title").select(),
 		i: () => setEdgeHere("start"),
 		o: () => setEdgeHere("end"),
 		ArrowUp: () => step(-1),
