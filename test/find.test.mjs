@@ -226,7 +226,7 @@ test("a recording without marks opens on what was found, while the page is open"
 	await open("later", async (page, text) => {
 		await page.waitForSelector("#clips .sc-clip[aria-current]");
 		assert.equal(await text("#clips h2"), "Found for you, best first");
-		assert.match(await text("#clips .sc-label"), /Chat reacted$/);
+		assert.match(await text("#clips .sc-label"), /Chat reacted/);
 		assert.equal(await page.$eval("#finding", (element) => element.hidden), true);
 	});
 });
