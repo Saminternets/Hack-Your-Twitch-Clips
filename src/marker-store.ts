@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { defaultDirectory, type Entry } from "./markers.ts";
+import { ADDED, defaultDirectory, type Entry, marksIn } from "./markers.ts";
 
 /** Allowance for clock differences when matching a recording to a file. */
 const SLOP_MS = 2000;
@@ -32,6 +32,19 @@ export class MarkerStore {
 
 	mark(label: string, ms: number): void {
 		this.append({ type: "mark", at: new Date().toISOString(), label, ms });
+	}
+
+	/** Takes back the newest mark of this recording, and says which one it was. */
+	undo(): { label: string; ms: number } | null {
+		const mark = this.file ? marksIn(readEntries(this.file)).at(-1) : undefined;
+		if (!mark) return null;
+		this.append({ type: "undo", at: new Date().toISOString() });
+		return mark;
+	}
+
+	/** Notes that a chat message came, without what it said or who wrote it. */
+	chat(weight: number, ms: number): void {
+		if (this.file) appendFileSync(this.file.replace(/\.jsonl$/, ".chat"), `${Math.round(ms)} ${weight}\n`, "utf8");
 	}
 
 	fileChanged(path: string, ms: number): void {
@@ -85,15 +98,17 @@ export class MarkerStore {
 
 	private newest(): { file: string; entries: Entry[] } | null {
 		try {
-			const name = readdirSync(this.directory).filter((name) => name.endsWith(".jsonl")).sort().at(-1);
+			const name = readdirSync(this.directory).filter((name) => name.endsWith(".jsonl") && !name.endsWith(`${ADDED}.jsonl`)).sort().at(-1);
 			if (!name) return null;
 			const file = join(this.directory, name);
-			return { file, entries: readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Entry) };
+			return { file, entries: readEntries(file) };
 		} catch {
 			return null; // No folder yet, or a half-written line: leave that file alone and start a new one.
 		}
 	}
 }
+
+const readEntries = (file: string): Entry[] => readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as Entry);
 
 /** OBS reports Windows paths with either kind of slash. */
 const samePath = (path: string): string => path.replaceAll("\\", "/").toLowerCase();

@@ -8,6 +8,10 @@ const SHORT_LIMIT = 180;
 /** A second S or X this soon after a clip appears was meant for the clip before it. */
 const DOUBLE_PRESS_MS = 500;
 const SLOW_LOAD_MS = 4000;
+/** How often to ask how far the search for moments is. */
+const FOLLOW_MS = 1000;
+/** YouTube only shows chapters when there are this many, each at least this many seconds long. */
+const CHAPTERS = { least: 3, seconds: 10 };
 
 const video = $("video");
 
@@ -33,6 +37,11 @@ const shape = (label) => {
 	svg.append(use);
 	return svg;
 };
+/** Such as "Laughing, chat reacted". */
+const sentence = (reasons) => reasons.map((reason, i) => (i ? reason[0].toLowerCase() + reason.slice(1) : reason)).join(", ");
+/** A moment nobody marked is named by why it was suggested, until it gets a label. */
+const nameOf = (c) => (c.labels[0] === "Found" && c.found?.length ? sentence(c.found) : c.labels.join(", "));
+const describe = (c) => `${c.labels.join(", ")}${c.found?.length ? ` (${sentence(c.found)})` : ""}`;
 const isTyping = (target) => target.closest("input, select, dialog");
 
 const at = (...parts) => address("recordings", recording.id, ...parts);
@@ -55,6 +64,13 @@ const partLength = (part) => {
 };
 const totalLength = () => startOf(recording.parts.length - 1) + partLength(recording.parts.length - 1);
 const clipPosition = (c) => startOf(c.part) + (c.presses[0] ?? c.start);
+/** Whether the clip has a Short that still matches it. */
+function hasShort({ start, end, short }) {
+	const { file, exported, title = "" } = short ?? {};
+	return Boolean(file) && (!exported || (exported.start === start && exported.end === end && exported.title === title));
+}
+/** What the person chose comes first, in order. Found moments stay after that, best first. */
+const inOrder = (a, b) => (a.found || b.found ? Number(Boolean(a.found)) - Number(Boolean(b.found)) : clipPosition(a) - clipPosition(b));
 
 // Recording list
 
@@ -68,7 +84,7 @@ async function showList() {
 	$("progress").textContent = "";
 	$("all").hidden = $("review").hidden = true;
 	$("list").hidden = false;
-	$("list").replaceChildren(
+	$("recordings").replaceChildren(
 		...recordings.map(({ id, startedAt, clips, reviewed }) =>
 			element(
 				"a",
@@ -78,8 +94,19 @@ async function showList() {
 			),
 		),
 	);
-	if (!recordings.length) $("list").append(element("p", { textContent: "No recordings yet. Start recording in OBS and press a Stream Clipper button when something good happens." }));
+	if (!recordings.length) $("recordings").append(element("p", { textContent: "No recordings yet. Start recording in OBS and press a Stream Clipper button when something good happens." }));
 }
+$("add-video").onsubmit = async (event) => {
+	event.preventDefault();
+	$("add-problem").textContent = "";
+	try {
+		const { id } = await api("recordings", "POST", { path: $("video-path").value });
+		$("video-path").value = "";
+		location.hash = id;
+	} catch (error) {
+		$("add-problem").textContent = explain(error);
+	}
+};
 const recordingName = (startedAt) =>
 	startedAt ? new Date(startedAt).toLocaleString([], { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Recording";
 
@@ -102,22 +129,67 @@ async function showRecording(id, clipId) {
 	$("all").hidden = $("review").hidden = false;
 	$("list").hidden = true;
 	const first = recording.clips.find((c) => c.id === clipId) ?? recording.clips.find((c) => c.status === "new") ?? recording.clips[0];
+	void followFinding(opening);
 	if (first) await openClip(first);
 	else await lookAt(0);
 }
 
+/** Shows how far the search for moments is, and adds what it found to the list. */
+async function followFinding(opening) {
+	let { finding } = recording;
+	const show = () => {
+		const { state, share = 0, error } = finding;
+		$("finding").hidden = state === "off" || state === "done";
+		$("finding-bar").hidden = state !== "listening";
+		$("finding-bar").firstElementChild.style.width = `${share * 100}%`;
+		$("finding-text").textContent = {
+			waiting: "Waiting to listen for more good moments",
+			listening: "Listening for more good moments. You can already review.",
+			recording: "The clipper looks for more good moments when the recording ends.",
+			failed: `The clipper couldn't listen for more good moments. ${error}`,
+		}[state] ?? "";
+	};
+	show();
+	if (finding.state !== "waiting" && finding.state !== "listening") return;
+	while (finding.state === "waiting" || finding.state === "listening") {
+		await new Promise((done) => setTimeout(done, FOLLOW_MS));
+		if (opening !== openCount) return;
+		finding = await api(at("finding")).catch(() => finding);
+		if (opening !== openCount) return;
+		show();
+	}
+	if (finding.state !== "done") return;
+	const { clips } = await api(address("recordings", recording.id));
+	if (opening !== openCount) return;
+	const wasEmpty = !recording.clips.length;
+	const known = new Set(recording.clips.map((c) => c.id));
+	recording.clips = [...recording.clips, ...clips.filter((c) => c.found && !known.has(c.id))].sort(inOrder);
+	draw();
+	// With nothing marked there was nothing to review until now.
+	if (wasEmpty && recording.clips.length && !clip?.id && video.paused) await openClip(recording.clips[0]);
+}
+
 function draw() {
 	if (!recording) return;
-	const done = (status) => recording.clips.filter((c) => c.status === status).length;
-	$("progress").textContent = `${done("saved")} saved, ${done("skipped")} skipped, ${done("new")} to go`;
+	const done = (status, some = recording.clips) => some.filter((c) => c.status === status).length;
+	const found = done("new", recording.clips.filter((c) => c.found));
+	$("progress").textContent = `${done("saved")} saved, ${done("skipped")} skipped, ${done("new") - found} to go${found ? `, ${found} found for you` : ""}`;
+	const saved = recording.clips.filter((c) => c.status === "saved");
+	const withoutShort = saved.filter((c) => !hasShort(c));
+	$("finish").hidden = !withoutShort.length && saved.length < 2;
+	$("all-shorts").hidden = !withoutShort.length;
+	$("all-shorts").textContent = `Export ${count(withoutShort.length, "Short")}`;
+	$("join").hidden = saved.length < 2;
+	$("join").textContent = `Join ${count(saved.length, "clip")}`;
 	const total = totalLength();
 	$("total").textContent = time(total);
 
 	$("strip").replaceChildren(
 		...recording.clips.map((c) => {
-			const button = element("button", { title: `${c.labels.join(", ")} at ${time(clipPosition(c))}`, onclick: () => openClip(c) }, shape(c.labels[0]));
+			const button = element("button", { title: `${describe(c)} at ${time(clipPosition(c))}`, onclick: () => openClip(c) }, shape(c.labels[0]));
 			button.classList.toggle("is-current", c.id === clip?.id);
 			button.classList.toggle("is-skipped", c.status === "skipped");
+			button.classList.toggle("is-found", Boolean(c.found));
 			button.style.left = `${clamp((clipPosition(c) / total) * 100, 0, 100)}%`;
 			return button;
 		}),
@@ -125,7 +197,7 @@ function draw() {
 	);
 
 	$("clips").replaceChildren(
-		...recording.clips.map((c) => {
+		...recording.clips.flatMap((c, i) => {
 			const state = c.saving ? "Saving" : { new: "Not reviewed", saved: "Saved", skipped: "Skipped" }[c.status];
 			const thumb = element("img", { alt: "", loading: "lazy", src: `/api/${at("parts", c.part, "thumbnail")}?from=${c.presses[0] ?? c.start}` });
 			thumb.onerror = () => (thumb.hidden = true);
@@ -136,8 +208,8 @@ function draw() {
 				element(
 					"span",
 					{ className: "sc-clip-main" },
-					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.labels.join(", ")),
-					element("span", { className: "sc-clip-state", textContent: c.short?.file ? `${state}, Short exported` : state }),
+					element("span", { className: "sc-label" }, ...c.labels.map(shape), c.short?.title?.trim() || nameOf(c)),
+					element("span", { className: "sc-clip-state", textContent: hasShort(c) ? `${state}, Short exported` : c.short?.file ? `${state}, changed since its Short` : state }),
 				),
 				element(
 					"span",
@@ -148,7 +220,10 @@ function draw() {
 				),
 			);
 			if (c.id === clip?.id) row.setAttribute("aria-current", "true");
-			return element("li", {}, row);
+			// A heading above the first of each kind, once there are found moments.
+			const isFirst = Boolean(c.found) !== Boolean(recording.clips[i - 1]?.found) || i === 0;
+			const heading = isFirst && recording.clips.some((other) => other.found) && element("li", {}, element("h2", { className: "heading", textContent: c.found ? "Found for you, best first" : "You marked" }));
+			return [...(heading ? [heading] : []), element("li", {}, row)];
 		}),
 	);
 	$("clips").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
@@ -157,10 +232,12 @@ function draw() {
 	const labels = [...new Set([...(joined ? [joined] : []), ...LABELS])];
 	$("label").replaceChildren(...labels.map((label) => element("option", { textContent: label })));
 	$("label").value = joined ?? "Mark";
+	if (document.activeElement !== $("short-title")) $("short-title").value = clip?.short?.title ?? "";
 	$("skip").disabled = !clip?.id;
 	$("skip").firstChild.data = clip?.status === "skipped" ? "Bring back " : "Skip ";
 	$("save").firstChild.data = clip?.status === "saved" ? "Save again " : "Save clip ";
 	$("save").disabled = Boolean(clip?.saving);
+	$("tighten").firstChild.data = isTightened() ? "Go back " : "Tighten ";
 	if (clip?.file) $("saved-to").textContent = `Saved as ${clip.file}`;
 	drawTrim();
 }
@@ -301,10 +378,12 @@ function askForFile(part) {
 			const updated = await api(at("parts", part), "PUT", { path: input.value });
 			const busy = new Map(recording.clips.filter((c) => c.saving).map((c) => [c.id, c]));
 			recording.parts = updated.parts;
+			recording.finding = updated.finding;
 			recording.clips = updated.clips.map((c) => busy.get(c.id) ?? c);
 			clip = recording.clips.find((c) => c.id === clip.id) ?? clip;
 			clearProblem();
 			draw();
+			void followFinding(openCount);
 			await loadStretch(part, clip.start - MARGIN, clip.end + MARGIN, clip.start);
 		} catch (error) {
 			message.textContent = error.message;
@@ -333,6 +412,15 @@ function store(changes) {
 		const { start, end, status, lastLine } = target;
 		await api(path, "PUT", { start, end, status, lastLine, ...(changes.labels && { label: changes.labels[0] }) }).catch(showSaveProblem);
 	});
+}
+
+/** Keeps what the clip's Short is called, without touching the rest of its design. */
+function storeTitle(target, title) {
+	target.short = { ...target.short, title };
+	draw();
+	if (!target.id) return; // Goes along when the clip is added.
+	const path = at("clips", target.id, "short");
+	storing = storing.then(() => api(path, "PATCH", { title }).catch(showSaveProblem));
 }
 
 function moveEdge(edge, seconds) {
@@ -364,6 +452,35 @@ function nudge(edge, by) {
 	} else if (view) video.currentTime = goTo - view.from;
 }
 
+/** The open clip's times before and after it was tightened, to go back to. */
+let tightened = null;
+const isTightened = () => tightened?.clip === clip && tightened.to.start === clip.start && tightened.to.end === clip.end;
+
+/** Cuts a clip close to its strongest reaction, or goes back to how it was. */
+async function tighten() {
+	if (!clip || !view) return;
+	const chosen = clip;
+	const from = { start: clip.start, end: clip.end };
+	try {
+		if (isTightened()) {
+			const before = tightened.from;
+			tightened = null;
+			store(before);
+		} else {
+			const to = await suggestTimes(chosen);
+			if (clip !== chosen || clip.start !== from.start || clip.end !== from.end) return;
+			clearProblem();
+			if (from.end - from.start - (to.end - to.start) < 1) return void ($("saved-to").textContent = "This clip is already tight.");
+			tightened = { clip, from, to };
+			store(to);
+		}
+		if (view) video.currentTime = clamp(clip.start - view.from, 0, view.to - view.from);
+	} catch (error) {
+		showProblem(error);
+	}
+}
+const suggestTimes = ({ part, start, end }) => api(at("parts", part, "tighten"), "POST", { start, end });
+
 /** Whether S or X is meant for this clip: it can be seen, and has been for a moment. */
 const isShown = () => !loading && performance.now() - readyAt > DOUBLE_PRESS_MS;
 
@@ -381,7 +498,8 @@ async function addIfNew(added, to) {
 	const { id } = await api(address("recordings", to.id, "parts", part, "clips"), "POST", { start, end, label: labels[0] });
 	added.id = id;
 	to.clips.push(added);
-	to.clips.sort((a, b) => clipPosition(a) - clipPosition(b));
+	if (added.short?.title) storeTitle(added, added.short.title);
+	to.clips.sort(inOrder);
 }
 
 async function makeShort() {
@@ -430,8 +548,119 @@ async function save() {
 async function openNext() {
 	const index = recording.clips.indexOf(clip);
 	const next = [...recording.clips.slice(index + 1), ...recording.clips.slice(0, index)].find((c) => c.status === "new" && !c.saving);
-	if (next) await openClip(next);
+	if (!next) return;
+	await openClip(next);
+	// Reviewing goes on without another key. The page may not do this before the first click or key in it.
+	if (clip === next && view && !$("batch").open) await video.play().catch(() => {});
 }
+
+// Doing something with every saved clip
+
+let stopBatch = () => {};
+const share = (done, all) => ($("batch-bar").firstElementChild.style.width = `${(done / all) * 100}%`);
+function openBatch(heading, text, close) {
+	video.pause();
+	$("batch-heading").textContent = heading;
+	$("batch-text").textContent = text;
+	$("batch-close").textContent = close;
+	$("batch-problems").replaceChildren();
+	$("batch-bar").hidden = $("batch-close").hidden = false;
+	$("chapters").hidden = $("copy-chapters").hidden = $("open-folder").hidden = $("upload").hidden = true;
+	share(0, 1);
+	$("batch").showModal();
+}
+$("batch-close").onclick = () => $("batch").close();
+$("batch").addEventListener("close", () => stopBatch());
+// While clips are being joined there is nothing to stop.
+$("batch").addEventListener("cancel", (event) => $("batch-close").hidden && event.preventDefault());
+
+/** Makes a Short of one clip, in an editor that works by itself. Gives the file, or null when it was stopped. */
+function makeShortAlone(id, c) {
+	const editor = element("iframe", { id: "batch-editor", src: `short.html?alone#${address(id, c.id)}`, title: "Making a Short" });
+	return new Promise((done, failed) => {
+		const answer = ({ source, origin, data }) => {
+			if (source !== editor.contentWindow || origin !== location.origin) return;
+			if (data.step) $("batch-step").textContent = data.step;
+			if (data.file) done(data.file);
+			if (data.error) failed(new Error(data.error));
+		};
+		addEventListener("message", answer);
+		stopBatch = () => done(null);
+		document.body.append(editor);
+	}).finally(() => editor.remove());
+}
+
+async function exportAll() {
+	const from = recording;
+	const clips = from.clips.filter((c) => c.status === "saved" && !hasShort(c));
+	const { short } = await api("settings");
+	if (!short.facecam && short.last?.layout !== "game") {
+		return showProblem(new Error("Make the first Short yourself, so the clipper knows where your facecam is. Open a clip and press E. After that it can do the rest."));
+	}
+	clearProblem();
+	openBatch(`Exporting ${count(clips.length, "Short")}`, "", "Stop");
+	const made = [];
+	let stopped = false;
+	for (const [i, c] of clips.entries()) {
+		const name = `${describe(c)} at ${time(clipPosition(c))}`;
+		$("batch-text").replaceChildren(`${i + 1} of ${clips.length}: ${name}. `, element("span", { id: "batch-step", className: "sc-muted" }));
+		share(i, clips.length);
+		try {
+			const file = await makeShortAlone(from.id, c);
+			stopped = !file;
+			if (stopped) break;
+			c.short = { ...c.short, file, exported: { start: c.start, end: c.end, title: c.short?.title ?? "" } };
+			made.push(file);
+		} catch (error) {
+			$("batch-problems").append(element("li", { textContent: `${name} was not exported. ${error.message}` }));
+		}
+	}
+	stopBatch = () => {};
+	if (recording === from) draw();
+	if (stopped) return;
+	share(1, 1);
+	$("batch-heading").textContent = `${count(made.length, "Short")} exported`;
+	$("batch-text").textContent = made.length ? `They are in ${made[0].replace(/[\\/][^\\/]*$/, "")}. Open a clip and press E to change one.` : "";
+	$("batch-close").textContent = "Done";
+	if (made.length) offerFolder("shorts");
+}
+
+/** Helps with what comes after exporting: finding the files and putting them on YouTube. */
+function offerFolder(name) {
+	$("open-folder").onclick = () => api(address("folder", name), "POST").catch((error) => ($("batch-text").textContent = explain(error)));
+	$("open-folder").hidden = $("upload").hidden = false;
+}
+
+async function joinSaved() {
+	const clips = recording.clips.filter((c) => c.status === "saved");
+	openBatch(`Joining ${count(clips.length, "clip")}`, "They go into one video, in the order they happened. This can take a few minutes.", "");
+	$("batch-bar").hidden = $("batch-close").hidden = true;
+	try {
+		await storing;
+		const { file, chapters, seconds } = await api(at("joined"), "POST", { clips: clips.map((c) => c.id) });
+		$("batch-heading").textContent = `${count(chapters.length, "clip")} joined`;
+		$("batch-text").textContent = `Saved as ${file}`;
+		offerFolder("clips");
+		const fits = chapters.length >= CHAPTERS.least && chapters.every((chapter, i) => (chapters[i + 1]?.at ?? seconds) - chapter.at >= CHAPTERS.seconds);
+		if (fits) {
+			$("batch-text").textContent += ". Paste these lines in the video's description on YouTube to give it chapters. Better names get more clicks.";
+			$("chapters").value = chapters.map((chapter) => `${time(chapter.at).replace(/^0:0?/, "")} ${chapter.label}`).join("\n");
+			$("chapters").hidden = $("copy-chapters").hidden = false;
+			$("copy-chapters").textContent = "Copy chapters";
+		}
+	} catch (error) {
+		$("batch-heading").textContent = "The clips were not joined";
+		$("batch-text").textContent = explain(error);
+	}
+	$("batch-close").textContent = "Done";
+	$("batch-close").hidden = false;
+}
+$("all-shorts").onclick = () => exportAll().catch(showProblem);
+$("join").onclick = joinSaved;
+$("copy-chapters").onclick = async () => {
+	await navigator.clipboard.writeText($("chapters").value);
+	$("copy-chapters").textContent = "Copied";
+};
 
 // Playing
 
@@ -506,9 +735,15 @@ $("play").onclick = togglePlay;
 $("skip").onclick = skip;
 $("save").onclick = save;
 $("short").onclick = makeShort;
+$("tighten").onclick = tighten;
 $("label").onchange = (event) => {
 	store({ labels: [event.target.value] });
 	event.target.blur(); // Otherwise the next key would pick another label, not save the clip.
+};
+
+$("short-title").onchange = (event) => clip && storeTitle(clip, event.target.value.trim());
+$("short-title").onkeydown = (event) => {
+	if (event.key === "Enter" || event.key === "Escape") event.target.blur(); // So the shortcuts work again.
 };
 
 document.addEventListener("keydown", (event) => {
@@ -522,6 +757,8 @@ document.addEventListener("keydown", (event) => {
 		s: save,
 		x: skip,
 		e: makeShort,
+		t: tighten,
+		n: () => $("short-title").select(),
 		i: () => setEdgeHere("start"),
 		o: () => setEdgeHere("end"),
 		ArrowUp: () => step(-1),
@@ -537,9 +774,11 @@ document.addEventListener("keydown", (event) => {
 
 $("settings-button").onclick = async () => {
 	try {
-		const { clipFolder, openWhenFinished } = await api("settings");
+		const { clipFolder, openWhenFinished, find, channel } = await api("settings");
 		$("folder").value = clipFolder;
 		$("open-when-finished").checked = openWhenFinished;
+		$("find").value = find;
+		$("channel").value = channel;
 		$("settings-problem").textContent = "";
 		$("settings").showModal();
 	} catch (error) {
@@ -550,8 +789,12 @@ $("cancel-settings").onclick = () => $("settings").close();
 $("save-settings").onclick = async (event) => {
 	event.preventDefault();
 	try {
-		await api("settings", "PUT", { clipFolder: $("folder").value, openWhenFinished: $("open-when-finished").checked });
+		const changed = { clipFolder: $("folder").value, openWhenFinished: $("open-when-finished").checked, find: $("find").value, channel: $("channel").value };
+		const before = (await api("settings")).find;
+		await api("settings", "PUT", changed);
 		$("settings").close();
+		// Another number of moments changes the list.
+		if (recording && before !== changed.find) await showRecording(recording.id, clip?.id);
 	} catch (error) {
 		$("settings-problem").textContent = error.message;
 	}

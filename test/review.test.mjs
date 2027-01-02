@@ -1,7 +1,7 @@
 // Runs the review page's server on a short generated recording. Needs ffmpeg.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,6 +111,31 @@ test("a clip changed while it saves keeps the change and isn't marked as saved",
 	await saving;
 	const [clip] = (await call("recordings/changed")).body.clips;
 	assert.deepEqual([clip.end, clip.status, existsSync(clip.file)], [55, "new", true]);
+});
+
+test("a clip opens while others are still being saved", async () => {
+	write("busy", [start, mark("Funny", 40)]);
+	let done = 0;
+	const saving = [0, 1, 2].map((i) => call("recordings/busy/clips/1/save", "POST", { start: i, end: 99 }).then(() => done++));
+	assert.equal((await call("recordings/busy/parts/0/preview?from=41&to=63")).status, 200);
+	assert.equal(done, 0, "the preview came before any save was finished");
+	await Promise.all(saving);
+});
+
+test("the folder with the videos can be opened", { skip: process.platform !== "linux" }, async () => {
+	const programs = join(folder, "programs");
+	mkdirSync(programs);
+	writeFileSync(join(programs, "xdg-open"), `#!/bin/sh\nprintf %s "$1" > "${join(programs, "opened")}"\n`, { mode: 0o755 });
+	const other = await startReview(folder, undefined, { PATH: `${programs}:${process.env.PATH}` });
+	try {
+		assert.equal((await other.call("folder/shorts", "POST")).status, 404, "there are no Shorts yet");
+		assert.equal((await other.call("folder/clips", "POST")).status, 200);
+		for (let i = 0; i < 50 && !existsSync(join(programs, "opened")); i++) await new Promise((go) => setTimeout(go, 100));
+		await new Promise((go) => setTimeout(go, 100));
+		assert.equal(readFileSync(join(programs, "opened"), "utf8"), clipFolder);
+	} finally {
+		other.stop();
+	}
 });
 
 test("clips stay inside the video, and nothing past its end is saved", async () => {

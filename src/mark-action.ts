@@ -89,3 +89,29 @@ export class MarkAction extends SingletonAction<MarkSettings> {
 		this.flashes.set(action.id, setTimeout(flipBack, result?.ok ? SAVED_MS : PROBLEM_MS));
 	}
 }
+
+/** A key that takes back the newest mark, and shows which one that was. */
+export class UndoAction extends SingletonAction {
+	private flipBack: NodeJS.Timeout | undefined;
+
+	constructor(
+		override readonly manifestId: string,
+		private readonly recorder: Recorder,
+		private readonly log: (message: string) => void,
+	) {
+		super();
+	}
+
+	override async onKeyDown({ action }: KeyDownEvent): Promise<void> {
+		clearTimeout(this.flipBack);
+		let title = "Error";
+		try {
+			const undone = this.recorder.undo();
+			title = undone ? `Removed\n${formatTime(undone.ms)}` : "Nothing\nto undo";
+		} catch (error) {
+			this.log(`Could not undo a mark: ${error instanceof Error ? error.message : error}`);
+		}
+		await action.setTitle(title);
+		this.flipBack = setTimeout(() => void action.setTitle(undefined), PROBLEM_MS);
+	}
+}

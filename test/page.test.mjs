@@ -87,6 +87,15 @@ test("S saves one clip and opens the next, and a second quick S does nothing", a
 	assert.equal(readdirSync(clipFolder).length, 1);
 });
 
+test("the next clip plays by itself after one is saved or skipped", async () => {
+	assert.equal(await page.$eval("#video", (video) => video.paused), true);
+	for (const [key, next] of [["s", "0:02:50"], ["x", "0:04:30"]]) {
+		await page.keyboard.press(key);
+		await shown(next);
+		await page.waitForFunction(() => !document.getElementById("video").paused);
+	}
+});
+
 test("X skips one clip, and a second quick X does nothing", async () => {
 	await page.keyboard.press("x");
 	await page.keyboard.press("x");

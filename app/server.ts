@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
-import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
-import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
+import { find, suggestTimes } from "./finder.ts";
+import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, joinClips, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
+import { addClip, addRecording, BadRequest, type Clip, FOUND, isFile, listIds, load, readPath, readSettings, readTimes, type Recording, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort, saveTitle } from "./recordings.ts";
 import { listen, speechStatus } from "./speech.ts";
 
 const FIRST_PORT = Number(process.env.PORT) || 4710;
@@ -30,9 +32,13 @@ const TYPES: Record<string, string> = {
 
 class NotFound extends Error {}
 
+/** Called when the settings were changed on the page. */
+let onSettings: () => void = () => {};
+
 /** Serves the review page from a folder. Returns its address, or null if no port was free. */
-export async function startServer(webFolder: string, log: (message: string) => void): Promise<string | null> {
+export async function startServer(webFolder: string, log: (message: string) => void, settingsChanged = onSettings): Promise<string | null> {
 	cleanCache();
+	onSettings = settingsChanged;
 	for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_TO_TRY; port++) {
 		const server = createServer((req, res) => void handle(req, res, webFolder));
 		const problem = await new Promise<Error | null>((done) => {
@@ -80,8 +86,15 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	const [area, id = "", kind, item = "", action] = url.pathname.split("/").slice(2).map(decodeURIComponent);
 	if (!url.pathname.startsWith("/api/")) return sendWebFile(req, res, url.pathname, webFolder);
 	if (area === "settings") {
-		if (req.method === "PUT") saveSettings(await body(req));
+		if (req.method === "PUT") {
+			saveSettings(await body(req));
+			onSettings();
+		}
 		return json(res, 200, readSettings());
+	}
+	if (area === "folder" && req.method === "POST") {
+		openFolder(id === "shorts" ? shortsFolder() : readSettings().clipFolder);
+		return json(res, 200, {});
 	}
 	if (area === "speech") return json(res, 200, speechStatus());
 	if (area === "previews") {
@@ -90,26 +103,32 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		return sendFile(req, res, file);
 	}
 	if (area !== "recordings") throw new NotFound("Not found");
+	if (!id && req.method === "POST") {
+		const path = await readVideo(req);
+		const { length } = await lengthAndTracks(path);
+		if (!length) throw new BadRequest("That video is still being written. Add it when it is finished.");
+		return json(res, 200, { id: addRecording(path, length) });
+	}
 	if (!id) return json(res, 200, listIds().map(summary));
 
 	const recording = load(id);
 	if (!recording) throw new NotFound("That recording isn't in the list any more.");
 	if (!kind) return json(res, 200, await details(id));
+	if (kind === "finding") return json(res, 200, find(id));
+	if (kind === "joined" && req.method === "POST") return json(res, 200, await joinRecording(recording, await body(req)));
 
 	if (kind === "parts") {
 		const part = recording.parts[Number(item)];
 		if (!part) throw new NotFound("Not found");
 		if (req.method === "PUT") {
-			const path = readPath(await body(req));
-			if (!isFile(path)) throw new BadRequest("There is no file at that path.");
-			if (!(await hasVideo(path))) throw new BadRequest("That file isn't a video the clipper can read.");
-			savePath(id, Number(item), path);
+			savePath(id, Number(item), await readVideo(req));
 			return json(res, 200, await details(id));
 		}
 		if (req.method === "POST" && action === "clips") {
 			const added = addClip(id, Number(item), await body(req));
 			return json(res, 200, findClip(id, added));
 		}
+		if (req.method === "POST" && action === "tighten") return json(res, 200, suggestTimes(id, Number(item), readTimes(await body(req))));
 		return sendMedia(req, res, url, sourceOf(part), action);
 	}
 
@@ -126,12 +145,13 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	}
 	if (action === "short") {
 		if (req.method === "PUT") saveShort(id, item, await body(req));
+		else if (req.method === "PATCH") saveTitle(id, item, await body(req));
 		else if (req.method === "POST") {
-			const short = await readShort(req);
 			const { start, end, part } = clip;
-			const name = `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
-			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, join(readSettings().clipFolder, "Shorts"), name, short);
-			recordExported(id, item, file);
+			const short = await readShort(req, end - start);
+			const name = titleAsName(findClip(id, item).short?.title) || `${clipName(recording.startedAt, clip, recording.parts[part]!.startsAt)} Short`;
+			const file = await exportShort(sourceOf(recording.parts[part]!), start, end, shortsFolder(), name, short);
+			recordExported(id, item, file, { start, end });
 		} else throw new NotFound("Not found");
 		return json(res, 200, findClip(id, item));
 	}
@@ -150,6 +170,54 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		return json(res, 200, findClip(id, item));
 	}
 	throw new NotFound("Not found");
+}
+
+const shortsFolder = () => join(readSettings().clipFolder, "Shorts");
+
+/** Shows a folder in Explorer, or what the computer has instead. */
+function openFolder(folder: string): void {
+	if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new NotFound("That folder isn't there any more.");
+	const program = { win32: "explorer.exe", darwin: "open" }[process.platform as string] ?? "xdg-open";
+	// Explorer says it failed even when it didn't, so only a program that can't start is a problem, and then nothing opens.
+	spawn(program, [folder], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+}
+
+/** Such as "Big play", or why the clipper suggested it. */
+const labelOf = ({ labels, found }: Clip): string => (labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(" and "));
+
+/** Reads the path of a video file, and makes sure it is one. */
+async function readVideo(req: IncomingMessage): Promise<string> {
+	const path = readPath(await body(req));
+	if (!isFile(path)) throw new BadRequest("There is no file at that path.");
+	if (!(await hasVideo(path))) throw new BadRequest("That file isn't a video the clipper can read.");
+	return path;
+}
+
+/** Joins clips into one video, in the order they happened. Says where each begins, for YouTube's chapters. */
+async function joinRecording({ id, startedAt, parts, clips }: Recording, input: unknown) {
+	const { clips: wanted } = (input ?? {}) as { clips?: unknown };
+	if (!Array.isArray(wanted)) throw new BadRequest("Say which clips to join.");
+	const position = (clip: Clip) => parts[clip.part]!.startsAt + clip.start;
+	const chosen = clips.filter((clip) => wanted.includes(clip.id)).sort((a, b) => position(a) - position(b));
+	if (chosen.length < 2) throw new BadRequest("Save at least two clips to join them.");
+	// The same seconds shouldn't come twice when clips overlap.
+	const shownUntil = new Map<number, number>();
+	const stretches = chosen.flatMap((clip) => {
+		const { part, start: wantedStart, end, short } = clip;
+		const name = typeof short?.title === "string" ? short.title.replace(/\s+/g, " ").trim() : "";
+		const start = Math.max(wantedStart, shownUntil.get(part) ?? 0);
+		if (end - start < 1) return [];
+		shownUntil.set(part, end);
+		return [{ source: sourceOf(parts[part]!), start, end, label: name || labelOf(clip) }];
+	});
+	const file = await joinClips(stretches, readSettings().clipFolder, `${dayOf(startedAt)}Best moments`);
+	let at = 0;
+	const chapters = stretches.map(({ start, end, label }) => {
+		const chapter = { at, label };
+		at += end - start;
+		return chapter;
+	});
+	return { id, file, seconds: at, chapters };
 }
 
 /** Sends the picture, waveform or video for one stretch of a recording. */
@@ -184,15 +252,25 @@ function sourceOf({ path, found }: { path: string | null; found: boolean }): str
 	return path;
 }
 
+/** YouTube suggests a file's name as the title of the video, so a Short is named after its title. */
+function titleAsName(title: unknown): string {
+	if (typeof title !== "string") return "";
+	// Windows doesn't allow these signs, nor a dot at the end or the names of old devices.
+	const name = title.replace(/[<>:"/\\|?*\p{Cc}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 100).replace(/[. ]+$/, "");
+	return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? "" : name;
+}
+
 /** Such as "2026-01-31 Big play 1-02-03": the stream's date, the label and the time in the recording. */
 function clipName(startedAt: string, clip: Clip, partStartsAt: number): string {
-	const date = new Date(startedAt);
-	const pad = (value: number) => String(value).padStart(2, "0");
-	const day = Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `;
 	const at = Math.floor(partStartsAt + (clip.presses[0] ?? clip.start));
 	const time = `${Math.floor(at / 3600)}-${pad(Math.floor(at / 60) % 60)}-${pad(at % 60)}`;
-	const label = clip.labels.join(" and ").replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Clip";
-	return `${day}${label} ${time}`;
+	const label = labelOf(clip).replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Clip";
+	return `${dayOf(startedAt)}${label} ${time}`;
+}
+const pad = (value: number) => String(value).padStart(2, "0");
+function dayOf(startedAt: string): string {
+	const date = new Date(startedAt);
+	return Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `;
 }
 
 function summary(id: string) {
@@ -201,6 +279,8 @@ function summary(id: string) {
 }
 
 async function details(id: string) {
+	// Asked first, so that what was found is in the list whenever this says it is done.
+	const finding = find(id);
 	const recording = load(id)!;
 	const parts = await Promise.all(
 		recording.parts.map(async (part) => ({ ...part, ...(part.found ? await lengthAndTracks(part.path!) : { length: null, tracks: 0 }) })),
@@ -210,7 +290,7 @@ async function details(id: string) {
 		const length = parts[clip.part]?.length;
 		return length && clip.start < length ? { ...clip, end: Math.min(clip.end, length) } : clip;
 	});
-	return { ...recording, clips, parts };
+	return { ...recording, clips, parts, finding };
 }
 
 function number(url: URL, name: string): number | null {
@@ -232,7 +312,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
 }
 
 /** Reads an export: how to cut the picture, the sound mix, and images of the title and captions. */
-async function readShort(req: IncomingMessage): Promise<Short> {
+async function readShort(req: IncomingMessage, length: number): Promise<Short> {
 	if (!(Number(req.headers["content-length"]) <= MAX_UPLOAD)) throw new BadRequest("This clip is too long to export as a Short.");
 	const chunks: Buffer[] = [];
 	for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -252,7 +332,23 @@ async function readShort(req: IncomingMessage): Promise<Short> {
 	if (lasting.length !== images.length || !lasting.every((seconds) => seconds > 0 && seconds <= MAX_PREVIEW)) {
 		throw new BadRequest("The title and captions need a time each.");
 	}
-	return { pieces, mix, texts: images.map((image, i) => ({ image, seconds: lasting[i]! })) };
+	const peek = form.has("peek") ? readPeek(String(form.get("peek")), length) : undefined;
+	return { pieces, mix, ...(peek && { peek }), texts: images.map((image, i) => ({ image, seconds: lasting[i]! })) };
+}
+
+function readPeek(text: string, length: number): { from: number; to: number } {
+	const problem = new BadRequest("The beginning isn't valid.");
+	let input: { from?: unknown; to?: unknown } | null;
+	try {
+		input = JSON.parse(text);
+	} catch {
+		throw problem;
+	}
+	const { from, to } = input ?? {};
+	if (typeof from !== "number" || typeof to !== "number" || !(from >= 0 && to - from >= 0.1 && to <= length + 0.01)) {
+		throw problem;
+	}
+	return { from, to };
 }
 
 /** These numbers go into ffmpeg's filters, so nothing but sensible numbers gets through. */

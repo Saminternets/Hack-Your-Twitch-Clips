@@ -14,8 +14,8 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Keep one marker file when the plugin restarts after a pause (sim 20)
 - [x] Save the time of the press when OBS is slow, and show "No reply" if it never answers (sim 21)
 - [x] Matching chapter markers in OBS
-- [ ] Undo the last mark (sim 10)
-- [ ] A "that was a while ago" button that looks back 2 minutes (sim 3)
+- [x] Undo the last mark (sim 10)
+- [x] A "that was a while ago" button that looks back two and a half minutes (sim 3)
 - [ ] Press again to end a long moment (sim 4)
 - [x] Notice a frozen or crashed OBS and connect to the one that answers, also in the middle of a press
 - [x] Check OBS and redraw the keys when the Stream Deck is plugged back in
@@ -40,6 +40,14 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] End clips where the recording ends (sim 26)
 - [x] Count every click on the 5-second buttons, also while footage loads (sim 27)
 - [x] Keep a failed save on screen, with the clip's name
+- [x] Play the next moment by itself after a save or skip, without waiting for saves to finish
+- [x] Name saved clips nobody marked by why they were suggested
+- [x] Suggest moments nobody marked, from laughing, shouting, loudness and Twitch chat (sim 9)
+- [x] Choose how many moments are suggested, or none
+- [x] Suggest a tighter start and end, cut in pauses, for any clip (sim 13)
+- [x] Open any video file, also one without marks
+- [ ] Check the suggestions on real streams and tune them. So far they are only measured on generated ones
+- [ ] Learn from which suggestions were saved and skipped
 - [ ] Open HEVC recordings faster. The page now says when it is converting, but the first moment can take about 20 seconds (sim 25)
 - [ ] Change one label of a joined clip without replacing the others
 - [ ] Show the first moment while the length of a crashed recording is worked out, which takes about 40 seconds for 3 GB
@@ -47,7 +55,7 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 
 ## Step 3: Vertical editor and export
 
-- [ ] Make it a Short in one step: a saved clip opens with the facecam layout, captions and balanced sound already applied, ready to export
+- [x] Make it a Short in one step: a clip opens with the facecam layout, captions and balanced sound already applied, ready to export
 - [x] Saved layouts, with facecam above gameplay as the default, set once (sim 6)
 - [x] A short hook title over the first few seconds
 - [x] Read mic, game and music as separate tracks from the OBS recording, and say once which is which (sim 7)
@@ -63,15 +71,19 @@ The goal is to get from a finished stream to good YouTube Shorts and Reels with 
 - [x] Drag the title into place, snapping to the area Shorts and Reels leave clear (sim 14)
 - [x] Automatic captions made on this computer, which you can correct (sim 15)
 - [x] Keep corrected lines when captions are made again (sim 32)
+- [x] Light up each word of a caption as it is said
+- [x] Begin a Short with a second or two of its best moment, so the hook comes first (sim 13)
 - [x] Say so when a clip became longer than its captions (sim 33)
 - [x] Warn when a clip passes 60 seconds (sim 16)
 - [x] Export one clip at 1080 x 1920
-- [ ] Export all saved clips at once
+- [x] Export all saved clips at once
+- [x] Offer a clip again when it changed after its Short was exported
+- [x] Open the folder with the Shorts and YouTube's upload page when they are done
+- [x] Type a Short's title while reviewing, and name its file after it
 
 ## Later
 
-- [ ] Combine saved clips into one longer horizontal video
-- [ ] Suggest a tighter start and end, so the hook comes first (sim 13)
-- [ ] Suggest unmarked moments from loud audio or chat spikes, and support a hotkey or foot pedal (sim 9)
+- [x] Combine saved clips into one longer horizontal video, with chapters for YouTube
+- [ ] Support a hotkey or foot pedal (sim 9)
 - [ ] Save a poll or quiz question with each clip, to add in the YouTube app
 - [ ] Upload to YouTube as a private draft

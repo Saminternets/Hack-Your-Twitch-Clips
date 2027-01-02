@@ -1,7 +1,7 @@
 // Makes Shorts in Chrome with Puppeteer, then checks the exported videos. Needs ffmpeg.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, afterEach, before, beforeEach, test } from "node:test";
@@ -103,7 +103,7 @@ test("the exported video is vertical, looks like the preview and is as loud as Y
 	await page.keyboard.press("Tab");
 
 	const file = await exported();
-	assert.equal(basename(file), "2026-01-31 Funny 0-00-30 Short.mp4");
+	assert.equal(basename(file), "He did not just do that.mp4"); // YouTube suggests this as the title.
 	assert.equal(dirname(file), join(clipFolder, "Shorts"));
 	const { streams, format } = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file]));
 	assert.deepEqual(streams.map((s) => s.codec_type), ["video", "audio"]);
@@ -403,11 +403,75 @@ test("the layout, style and sound carry over to the next Short, and the title do
 	assert.equal(await page.$eval("#title", (field) => field.value), "Only for this one");
 });
 
+test("a Short can begin with its best moment, and then plays from the start", async () => {
+	// The picture is green only while the mic talks, and white at the very start of the clip.
+	const colored = join(folder, "colored.mkv");
+	if (!existsSync(colored)) {
+		execFileSync("ffmpeg", ["-v", "error", "-y", "-i", video, "-t", "40", "-map", "0", "-c:a", "copy", "-c:v", "libx264", "-preset", "ultrafast", "-vf",
+			"drawbox=c=white:t=fill:enable='between(t,20,21)',drawbox=c=0x00ff00:t=fill:enable='between(t,25,30)',format=yuv420p", colored]);
+	}
+	writeFileSync(join(folder, `${id}.jsonl`), "");
+	writeMarkers(folder, id, [start(colored), mark("Funny", 30)]);
+	await review.call(`recordings/${id}/clips/1`, "PUT", { start: 20, end: 32, status: "new" });
+	await set({ facecam: false, roles: ["off", "mic", "game"], last: { layout: "game", gameZoom: 3.5 } });
+	await open();
+	await page.type("#title", "Wow");
+	await page.select("#title-seconds", "3");
+	await page.select("#peek-seconds", "2");
+	assert.match(await text("#peek-status"), /^Begins with 0:0[4-8] to 0:\d\d, the loudest part\.$/);
+	assert.match(await text("#length"), /^14 seconds/);
+
+	const file = await exported();
+	const shown = (seconds) => {
+		const [r, g, b] = pixel(file, seconds, 540, 100);
+		return r > 200 && b > 200 ? "start" : g > 200 ? "moment" : "game";
+	};
+	assert.deepEqual([0.1, 1.8, 2.1, 2.8, 4, 7.5, 11.5, 13].map(shown), ["moment", "moment", "start", "start", "game", "moment", "moment", "game"]);
+	assert.ok(volume(file, MIC, 0.2, 1.8) > volume(file, MIC, 2.5, 6.5) + 20);
+	assert.ok(volume(file, MIC, 7.3, 11.7) > volume(file, MIC, 2.5, 6.5) + 20);
+	const length = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]));
+	assert.ok(Math.abs(length - 14) < 0.1, String(length));
+
+	// The preview does the same: first the moment, then the start, and it stops at the end of the clip.
+	const seen = await page.evaluate(async () => {
+		const canvas = document.getElementById("picture");
+		const seen = [];
+		document.getElementById("play").click();
+		const until = performance.now() + 5000;
+		while (performance.now() < until) {
+			await new Promise(requestAnimationFrame);
+			const [r, g, b] = canvas.getContext("2d").getImageData(360, 60, 1, 1).data;
+			const now = r > 200 && b > 200 ? "start" : g > 200 ? "moment" : "game";
+			if (seen.at(-1) !== now) seen.push(now);
+		}
+		document.getElementById("play").click();
+		return seen;
+	});
+	assert.deepEqual(seen.slice(-3), ["moment", "start", "game"]);
+
+	// Another place can be chosen, and a clip that is too short begins as usual.
+	await page.$eval("#position", (input) => {
+		input.value = "9";
+		input.dispatchEvent(new Event("input"));
+	});
+	await page.waitForFunction(() => document.getElementById("now").textContent === "0:09");
+	await page.click("#peek-here");
+	assert.equal(await text("#peek-status"), "Begins with 0:08 to 0:10, the place you chose.");
+	await page.waitForNetworkIdle();
+	assert.equal(Math.round((await saved()).peekAt), 29);
+	await review.call(`recordings/${id}/clips/1`, "PUT", { start: 24, end: 29, status: "new" });
+	await page.reload();
+	await page.waitForFunction(() => !document.getElementById("export").disabled);
+	assert.match(await text("#peek-status"), /too short/);
+	assert.match(await text("#length"), /^5 seconds/);
+});
+
 test("the server only accepts a sensible layout", async () => {
-	const send = async (pieces, mix = new Blob(["RIFF"])) => {
+	const send = async (pieces, mix = new Blob(["RIFF"]), peek) => {
 		const form = new FormData();
 		form.set("pieces", typeof pieces === "string" ? pieces : JSON.stringify(pieces));
 		if (mix) form.set("mix", mix);
+		if (peek) form.set("peek", peek);
 		const response = await fetch(`${review.origin}/api/recordings/${id}/clips/1/short`, { method: "POST", headers: { origin: review.origin }, body: form });
 		return response.status;
 	};
@@ -425,5 +489,8 @@ test("the server only accepts a sensible layout", async () => {
 	assert.equal(await inset({ x: 0, y: 0, w: 1079, h: 608 }), 400);
 	assert.equal(await inset({ x: 0, y: 0, w: 1080, h: 608 }, null), 400);
 	assert.equal(await send([{ box: whole, height: 1920 }], null), 400);
+	for (const peek of ["{", "null", '{"from":"0,movie=secret.mp4","to":1}', '{"from":5,"to":4}', '{"from":11,"to":13}']) {
+		assert.equal(await send([{ box: whole, height: 1920 }], undefined, peek), 400);
+	}
 	assert.equal((await review.call(`recordings/${id}/parts/0/sound?track=9`)).status, 404);
 });

@@ -11,7 +11,7 @@ a.sc-btn { text-decoration: none; }
 #editor section > .sc-slider, #sound, #tracks { width: 100%; }
 #editor .heading:not(:first-child) { margin-top: var(--space-6); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--space-3); }
-#move-facecam, #reset-sizes { padding: 0; }
+#move-facecam, #reset-sizes, #peek-here, #peek-loudest { padding: 0; }
 
 /* The frame is 1080 x 1920 whatever its size on screen. */
 .frame { position: relative; height: clamp(420px, calc(100vh - 210px), 860px); aspect-ratio: 9 / 16; background: var(--field); }

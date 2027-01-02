@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, test } from "node:test";
 import { WebSocketServer } from "ws";
+import { makeStream } from "./helpers.mjs";
 
 const PLUGIN_DIR = resolve("com.saminternets.stream-clipper.sdPlugin");
 const UUID = "com.saminternets.stream-clipper";
@@ -99,7 +100,7 @@ async function startObs({ port, active = true, duration = 0, chapters = true, pa
 	return state;
 }
 
-async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clipper-")), password = PASSWORD) {
+async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clipper-")), password = PASSWORD, environment = {}) {
 	const server = await listen();
 	const sent = [];
 	let socket;
@@ -124,7 +125,7 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 	const child = spawn(
 		process.execPath,
 		["bin/plugin.js", "-port", server.address().port, "-pluginUUID", UUID, "-registerEvent", "registerPlugin", "-info", JSON.stringify(info)],
-		{ cwd: PLUGIN_DIR, env: { ...process.env, STREAM_CLIPPER_DIR: directory, PORT: String(20_000 + Math.floor(Math.random() * 20_000)) }, stdio: "inherit" },
+		{ cwd: PLUGIN_DIR, env: { ...process.env, STREAM_CLIPPER_DIR: directory, PORT: String(20_000 + Math.floor(Math.random() * 20_000)), ...environment }, stdio: "inherit" },
 	);
 	const kill = async () => {
 		if (child.exitCode === null && child.signalCode === null) {
@@ -158,6 +159,7 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 			socket.send(JSON.stringify({ event: "deviceDidConnect", device: "deck", deviceInfo: { name: "Deck", size: { columns: 4, rows: 2 }, type: 9 } })),
 		entries: () =>
 			(existsSync(directory) ? readdirSync(directory) : [])
+				.filter((name) => name.endsWith(".jsonl"))
 				.sort()
 				.map((name) => readFileSync(join(directory, name), "utf8").trim().split("\n").map((line) => JSON.parse(line))),
 		/** Puts a button on the deck. */
@@ -166,6 +168,13 @@ async function startPlugin(obsPort, directory = mkdtempSync(join(tmpdir(), "clip
 				event: "willAppear", action: `${UUID}.${action}`, context: `key-${action}`, device: "deck",
 				payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state, resources: {} },
 			})),
+		/** Presses a key without waiting for it. */
+		tap(action) {
+			const key = { action: `${UUID}.${action}`, context: `key-${action}`, device: "deck" };
+			const payload = { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} };
+			socket.send(JSON.stringify({ event: "willAppear", ...key, payload }));
+			socket.send(JSON.stringify({ event: "keyDown", ...key, payload }));
+		},
 		async press(action, settings = {}) {
 			const key = { action: `${UUID}.${action}`, context: `key-${action}`, device: "deck" };
 			const payload = { settings, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false, state: 0, resources: {} };
@@ -539,4 +548,86 @@ test("the plugin finds the new OBS by itself when a crashed one is still connect
 	assert.ok(Date.now() - from < CHECK_MS + 6500);
 	assert.equal(obs.identified, 1);
 	assert.equal((await plugin.press("funny")).ok, true);
+});
+
+test("undo takes back the newest mark that is left, and looking back saves a mark", async () => {
+	const obs = await startObs({ duration: 65_600 });
+	const plugin = await startPlugin(obs.port);
+	await until(() => plugin.entries().length, "the marker file");
+	const undo = async () => {
+		const from = plugin.sent.length;
+		plugin.tap("undo");
+		return until(() => plugin.sent.slice(from).find((m) => m.event === "setTitle" && m.context === "key-undo" && m.payload.title), "the undo key").then((m) => m.payload.title);
+	};
+	assert.equal(await undo(), "Nothing\nto undo");
+	await plugin.press("funny");
+	assert.deepEqual(await plugin.press("look-back"), { ok: true, title: "1:05", waiting: false });
+	assert.equal(await undo(), "Removed\n1:05");
+	assert.equal(await undo(), "Removed\n1:05");
+	assert.equal(await undo(), "Nothing\nto undo");
+	assert.deepEqual(plugin.entries()[0].map((e) => e.label ?? e.type), ["start", "Funny", "Look back", "undo", "undo"]);
+});
+
+test("chat is noted while recording, without words, names, bots or commands", async () => {
+	const twitch = await listen();
+	cleanups.push(() => stop(twitch));
+	const said = [];
+	let chat;
+	twitch.on("connection", (socket) => {
+		chat = socket;
+		socket.on("message", (raw) => said.push(String(raw)));
+	});
+	const directory = mkdtempSync(join(tmpdir(), "clipper-"));
+	writeFileSync(join(directory, "settings.json"), JSON.stringify({ channel: "streamer" }));
+	const obs = await startObs({ active: false, duration: 60_000 });
+	const plugin = await startPlugin(obs.port, directory, PASSWORD, { TWITCH_CHAT_URL: `ws://127.0.0.1:${twitch.address().port}` });
+	await connected(obs);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal(chat, undefined, "chat doesn't matter before the recording begins");
+
+	obs.active = true;
+	obs.emit("RecordStateChanged", { outputActive: true, outputState: "OBS_WEBSOCKET_OUTPUT_STARTED", outputPath: null });
+	await until(() => said.includes("JOIN #streamer"), "the plugin to join the chat");
+	assert.match(said[0], /^NICK justinfan\d+$/);
+	const message = (name, text) => `:${name}!${name}@${name}.tmi.twitch.tv PRIVMSG #streamer :${text}\r\n`;
+	chat.send("PING :tmi.twitch.tv\r\n");
+	chat.send(message("ann", "hello there") + message("ben", "LMAO") + message("cat", "clip that!!") + message("ben", "again") + message("nightbot", "clip") + message("streamer", "lol") + message("dan", "!clip"));
+	await until(() => said.includes("PONG :tmi.twitch.tv"), "an answer to the ping");
+	const [name] = await until(() => { const names = readdirSync(directory).filter((n) => n.endsWith(".chat")); return names.length && names; }, "the chat file");
+	const lines = await until(() => { const all = readFileSync(join(directory, name), "utf8").trim().split("\n"); return all.length >= 3 && all; }, "three messages");
+	assert.deepEqual(lines.map((line) => line.split(" ")[1]), ["1", "2", "4"]);
+	assert.ok(lines.every((line) => Math.abs(Number(line.split(" ")[0]) - 60_000) < 3000), String(lines));
+
+	const closed = new Promise((done) => chat.once("close", done));
+	obs.active = false;
+	obs.emit("RecordStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath: null });
+	await closed;
+});
+
+test("a mark still works after a video was added by hand", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "clipper-"));
+	const obs = await startObs({ duration: 65_000 });
+	const first = await startPlugin(obs.port, directory);
+	await until(() => first.entries().length, "the marker file");
+	writeFileSync(join(directory, "2999-01-01T00-00-00-000Z-added.jsonl"), `${JSON.stringify({ type: "start", at: "2999-01-01T00:00:00.000Z", recordDirectory: null, path: "x" })}\n`);
+	await first.kill();
+	const second = await startPlugin(obs.port, directory);
+	await connected(obs, 2);
+	await second.press("funny");
+	assert.equal(second.entries().length, 2);
+	assert.equal(second.entries()[0].at(-1).label, "Funny");
+});
+
+test("the installed plugin listens to a recording when it ends", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "clipper-"));
+	const path = join(directory, "stream.mkv");
+	makeStream(path, 10);
+	const obs = await startObs({ duration: 10_000, path });
+	const plugin = await startPlugin(obs.port, directory);
+	await until(() => plugin.entries().length, "the marker file");
+	obs.active = false;
+	obs.emit("RecordStateChanged", { outputActive: false, outputState: "OBS_WEBSOCKET_OUTPUT_STOPPED", outputPath: path });
+	const name = await until(() => readdirSync(directory).find((n) => n.endsWith(".found.json")), "the recording to be listened to");
+	const [{ seconds }] = JSON.parse(readFileSync(join(directory, name), "utf8"));
+	assert.ok(Math.abs(seconds - 10) < 1, `${seconds} seconds were heard`);
 });
