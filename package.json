@@ -1,6 +1,6 @@
 {
   "name": "hack-your-twitch-clips",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Mark stream moments from a Stream Deck, then turn them into Shorts and Reels",
   "license": "MIT",
   "private": true,
@@ -14,10 +14,13 @@
     "build": "rollup -c",
     "test": "npm run typecheck && npm run build && node --test test/*.test.mjs",
     "test:page": "node --test test/page.test.mjs test/short.test.mjs test/captions.test.mjs",
+    "test:find": "node --test test/find.test.mjs",
     "pack": "npm run build && streamdeck pack com.saminternets.stream-clipper.sdPlugin --output dist --force"
   },
   "dependencies": {
     "@elgato/streamdeck": "^3.0.9",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
+    "@tensorflow/tfjs-core": "^4.22.0",
     "obs-websocket-js": "^5.0.9"
   },
   "devDependencies": {

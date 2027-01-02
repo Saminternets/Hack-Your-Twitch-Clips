@@ -17,6 +17,7 @@ const DEFAULTS = {
 	style: "plate",
 	titleSeconds: 5,
 	captionStyle: "outline",
+	autoCaptions: true,
 	captionX: WIDTH / 2,
 	captionY: 1120,
 	// Music is off, because YouTube and Instagram can block a video for it.
@@ -41,13 +42,20 @@ let sounds = [];
 let mix = null;
 let audio = null;
 let exporting = false;
+/** Ends when the captions that are being made are ready. An export waits for them. */
+let captioning = Promise.resolve();
 
 const clipLength = () => clip.end - clip.start;
 const position = () => video.currentTime - offset;
 const at = (...parts) => address("recordings", recording.id, ...parts);
 const minutes = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
+/** Whether the clip page opened this to export a Short with the usual design, without anyone looking. */
+const isAlone = location.search === "?alone";
+const tell = (message) => isAlone && parent.postMessage(message, location.origin);
+
 function showProblem(error) {
+	tell({ error: explain(error) });
 	$("problem").textContent = explain(error);
 	$("problem").hidden = false;
 }
@@ -79,7 +87,12 @@ async function open() {
 		$("loading").hidden = true;
 		$("play").disabled = $("export").disabled = false;
 		draw();
-		if (shared.facecam === null && design.layout === "facecam") chooseFacecam();
+		if (shared.facecam === null && design.layout === "facecam" && !isAlone) chooseFacecam();
+		await captionsByItself();
+		if (isAlone && $("problem").hidden) {
+			tell({ step: "Making the video." });
+			await exportShort();
+		}
 	} catch (error) {
 		$("loading").textContent = "The clip could not be loaded";
 		showProblem(error);
@@ -144,6 +157,7 @@ function drawControls() {
 	for (const button of $("styles").children) button.setAttribute("aria-pressed", String(button.dataset.style === design.style));
 	for (const button of $("layouts").children) button.setAttribute("aria-pressed", String(button.dataset.layout === design.layout));
 	$("caption-style").value = design.captionStyle;
+	$("auto-captions").checked = design.autoCaptions;
 	const hasFacecam = design.layout === "facecam";
 	for (const control of document.querySelectorAll(".for-facecam")) control.hidden = !hasFacecam;
 	for (const [name, key] of Object.entries(PERCENTAGES)) $(name).value = String(Math.round(design[key] * 100));
@@ -456,7 +470,18 @@ async function makeCaptions() {
 		$("make-captions").disabled = false;
 	}
 }
-$("make-captions").onclick = makeCaptions;
+/** Makes captions for a clip that has none yet. The first time is left to the person, since it is a large download. */
+async function captionsByItself() {
+	if (!design.autoCaptions || design.captioned || !sounds.length || !(await api("speech")).ready) return;
+	tell({ step: "Writing the captions." });
+	await startCaptions();
+}
+const startCaptions = () => (captioning = makeCaptions());
+$("make-captions").onclick = startCaptions;
+$("auto-captions").onchange = (event) => {
+	change({ autoCaptions: event.target.checked });
+	void captionsByItself().catch(showProblem);
+};
 $("caption-style").onchange = (event) => change({ captionStyle: event.target.value });
 
 // Where the facecam is
@@ -585,6 +610,8 @@ async function exportShort() {
 	exporting = true;
 	$("export").disabled = true;
 	$("problem").hidden = true;
+	if ($("make-captions").disabled) $("exported").textContent = "Waiting for the captions, then exporting.";
+	await captioning;
 	$("exported").textContent = "Exporting. You can go on editing, but keep this page open.";
 	try {
 		const chosen = structuredClone(design);
@@ -597,6 +624,7 @@ async function exportShort() {
 		form.set("mix", await renderMix(tracks, talking, chosen.levels, chosen.duck, clipLength()));
 		const { short } = await api(at("clips", clip.id, "short"), "POST", form);
 		$("exported").textContent = `Exported as ${short.file}`;
+		tell({ file: short.file });
 	} catch (error) {
 		$("exported").textContent = "Nothing was exported.";
 		showProblem(error);

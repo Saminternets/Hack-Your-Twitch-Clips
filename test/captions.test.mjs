@@ -108,6 +108,7 @@ after(async () => {
 	models?.close();
 });
 
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const finished = () => page.waitForFunction(() => !document.getElementById("make-captions").disabled);
 const lines = () => page.$$eval("#captions input", (all) => all.map((input) => input.value));
 
@@ -170,6 +171,28 @@ test("a correction survives making captions again after the clip became longer",
 	await finished();
 	assert.deepEqual(await lines(), ["Oh no.", "Big jump"]);
 	assert.match(await status(), /^Check the words/);
+});
+
+test("once the speech model is there, a new clip gets captions by itself, and the export waits for them", async () => {
+	writeMarkers(markers, "next", [start(video), mark("Funny", 30)]);
+	await review.call("recordings/next/clips/1", "PUT", { start: 20, end: 32, status: "new" });
+	const open = async () => {
+		await page.goto("about:blank");
+		await page.goto(`${review.origin}/short.html#next/1`);
+		await page.waitForFunction(() => !document.getElementById("export").disabled);
+	};
+	await open();
+	await page.click("#export");
+	await page.waitForFunction(() => /^(Exported|Nothing)/.test(document.getElementById("exported").textContent));
+	assert.deepEqual(await lines(), ["Oh no.", "Nice jump"]);
+
+	// Not when it is turned off, which carries over to other clips.
+	await page.click("#auto-captions");
+	await page.waitForNetworkIdle();
+	await review.call("recordings/next/clips/1/short", "PUT", {});
+	await open();
+	await pause(500);
+	assert.deepEqual(await lines(), []);
 });
 
 test("an ffmpeg without Whisper gets a clear message", async () => {

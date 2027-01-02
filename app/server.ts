@@ -2,8 +2,9 @@ import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream";
 import { basename, extname, join, sep } from "node:path";
-import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
-import { addClip, BadRequest, type Clip, isFile, listIds, load, readPath, readSettings, readTimes, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
+import { find, suggestTimes } from "./finder.ts";
+import { type Box, cleanCache, exportShort, FfmpegMissing, hasVideo, joinClips, lengthAndTracks, peaks, preview, previewFile, saveClip, SHORT_WIDTH, type Short, sound, thumbnail } from "./media.ts";
+import { addClip, addRecording, BadRequest, type Clip, FOUND, isFile, listIds, load, readPath, readSettings, readTimes, type Recording, recordExported, recordSaved, saveDecision, savePath, saveSettings, saveShort } from "./recordings.ts";
 import { listen, speechStatus } from "./speech.ts";
 
 const FIRST_PORT = Number(process.env.PORT) || 4710;
@@ -30,9 +31,13 @@ const TYPES: Record<string, string> = {
 
 class NotFound extends Error {}
 
+/** Called when the settings were changed on the page. */
+let onSettings: () => void = () => {};
+
 /** Serves the review page from a folder. Returns its address, or null if no port was free. */
-export async function startServer(webFolder: string, log: (message: string) => void): Promise<string | null> {
+export async function startServer(webFolder: string, log: (message: string) => void, settingsChanged = onSettings): Promise<string | null> {
 	cleanCache();
+	onSettings = settingsChanged;
 	for (let port = FIRST_PORT; port < FIRST_PORT + PORTS_TO_TRY; port++) {
 		const server = createServer((req, res) => void handle(req, res, webFolder));
 		const problem = await new Promise<Error | null>((done) => {
@@ -80,7 +85,10 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	const [area, id = "", kind, item = "", action] = url.pathname.split("/").slice(2).map(decodeURIComponent);
 	if (!url.pathname.startsWith("/api/")) return sendWebFile(req, res, url.pathname, webFolder);
 	if (area === "settings") {
-		if (req.method === "PUT") saveSettings(await body(req));
+		if (req.method === "PUT") {
+			saveSettings(await body(req));
+			onSettings();
+		}
 		return json(res, 200, readSettings());
 	}
 	if (area === "speech") return json(res, 200, speechStatus());
@@ -90,26 +98,32 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 		return sendFile(req, res, file);
 	}
 	if (area !== "recordings") throw new NotFound("Not found");
+	if (!id && req.method === "POST") {
+		const path = await readVideo(req);
+		const { length } = await lengthAndTracks(path);
+		if (!length) throw new BadRequest("That video is still being written. Add it when it is finished.");
+		return json(res, 200, { id: addRecording(path, length) });
+	}
 	if (!id) return json(res, 200, listIds().map(summary));
 
 	const recording = load(id);
 	if (!recording) throw new NotFound("That recording isn't in the list any more.");
 	if (!kind) return json(res, 200, await details(id));
+	if (kind === "finding") return json(res, 200, find(id));
+	if (kind === "joined" && req.method === "POST") return json(res, 200, await joinRecording(recording, await body(req)));
 
 	if (kind === "parts") {
 		const part = recording.parts[Number(item)];
 		if (!part) throw new NotFound("Not found");
 		if (req.method === "PUT") {
-			const path = readPath(await body(req));
-			if (!isFile(path)) throw new BadRequest("There is no file at that path.");
-			if (!(await hasVideo(path))) throw new BadRequest("That file isn't a video the clipper can read.");
-			savePath(id, Number(item), path);
+			savePath(id, Number(item), await readVideo(req));
 			return json(res, 200, await details(id));
 		}
 		if (req.method === "POST" && action === "clips") {
 			const added = addClip(id, Number(item), await body(req));
 			return json(res, 200, findClip(id, added));
 		}
+		if (req.method === "POST" && action === "tighten") return json(res, 200, suggestTimes(id, Number(item), readTimes(await body(req))));
 		return sendMedia(req, res, url, sourceOf(part), action);
 	}
 
@@ -152,6 +166,39 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL, webFol
 	throw new NotFound("Not found");
 }
 
+/** Reads the path of a video file, and makes sure it is one. */
+async function readVideo(req: IncomingMessage): Promise<string> {
+	const path = readPath(await body(req));
+	if (!isFile(path)) throw new BadRequest("There is no file at that path.");
+	if (!(await hasVideo(path))) throw new BadRequest("That file isn't a video the clipper can read.");
+	return path;
+}
+
+/** Joins clips into one video, in the order they happened. Says where each begins, for YouTube's chapters. */
+async function joinRecording({ id, startedAt, parts, clips }: Recording, input: unknown) {
+	const { clips: wanted } = (input ?? {}) as { clips?: unknown };
+	if (!Array.isArray(wanted)) throw new BadRequest("Say which clips to join.");
+	const position = (clip: Clip) => parts[clip.part]!.startsAt + clip.start;
+	const chosen = clips.filter((clip) => wanted.includes(clip.id)).sort((a, b) => position(a) - position(b));
+	if (chosen.length < 2) throw new BadRequest("Save at least two clips to join them.");
+	// The same seconds shouldn't come twice when clips overlap.
+	const shownUntil = new Map<number, number>();
+	const stretches = chosen.flatMap(({ part, start: wantedStart, end, labels, found }) => {
+		const start = Math.max(wantedStart, shownUntil.get(part) ?? 0);
+		if (end - start < 1) return [];
+		shownUntil.set(part, end);
+		return [{ source: sourceOf(parts[part]!), start, end, label: labels[0] === FOUND ? (found?.[0] ?? FOUND) : labels.join(", ") }];
+	});
+	const file = await joinClips(stretches, readSettings().clipFolder, `${dayOf(startedAt)}Best moments`);
+	let at = 0;
+	const chapters = stretches.map(({ start, end, label }) => {
+		const chapter = { at, label };
+		at += end - start;
+		return chapter;
+	});
+	return { id, file, seconds: at, chapters };
+}
+
 /** Sends the picture, waveform or video for one stretch of a recording. */
 async function sendMedia(req: IncomingMessage, res: ServerResponse, url: URL, source: string, action = ""): Promise<void> {
 	const from = Math.max(0, number(url, "from") ?? 0);
@@ -186,13 +233,15 @@ function sourceOf({ path, found }: { path: string | null; found: boolean }): str
 
 /** Such as "2026-01-31 Big play 1-02-03": the stream's date, the label and the time in the recording. */
 function clipName(startedAt: string, clip: Clip, partStartsAt: number): string {
-	const date = new Date(startedAt);
-	const pad = (value: number) => String(value).padStart(2, "0");
-	const day = Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `;
 	const at = Math.floor(partStartsAt + (clip.presses[0] ?? clip.start));
 	const time = `${Math.floor(at / 3600)}-${pad(Math.floor(at / 60) % 60)}-${pad(at % 60)}`;
 	const label = clip.labels.join(" and ").replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Clip";
-	return `${day}${label} ${time}`;
+	return `${dayOf(startedAt)}${label} ${time}`;
+}
+const pad = (value: number) => String(value).padStart(2, "0");
+function dayOf(startedAt: string): string {
+	const date = new Date(startedAt);
+	return Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `;
 }
 
 function summary(id: string) {
@@ -201,6 +250,8 @@ function summary(id: string) {
 }
 
 async function details(id: string) {
+	// Asked first, so that what was found is in the list whenever this says it is done.
+	const finding = find(id);
 	const recording = load(id)!;
 	const parts = await Promise.all(
 		recording.parts.map(async (part) => ({ ...part, ...(part.found ? await lengthAndTracks(part.path!) : { length: null, tracks: 0 }) })),
@@ -210,7 +261,7 @@ async function details(id: string) {
 		const length = parts[clip.part]?.length;
 		return length && clip.start < length ? { ...clip, end: Math.min(clip.end, length) } : clip;
 	});
-	return { ...recording, clips, parts };
+	return { ...recording, clips, parts, finding };
 }
 
 function number(url: URL, name: string): number | null {

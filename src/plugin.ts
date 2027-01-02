@@ -3,13 +3,16 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import streamDeck, { type KeyDownEvent, SingletonAction } from "@elgato/streamdeck";
 import { readSettings } from "../app/recordings.ts";
+import { find } from "../app/finder.ts";
 import { prepareFirstClip, startServer } from "../app/server.ts";
-import { MarkAction } from "./mark-action.ts";
+import { Chat } from "./chat.ts";
+import { MarkAction, UndoAction } from "./mark-action.ts";
 import { MarkerStore } from "./marker-store.ts";
+import { LOOK_BACK } from "./markers.ts";
 import { type ObsSettings, Recorder } from "./recorder.ts";
 
 const PLUGIN = "com.saminternets.stream-clipper";
-const ACTIONS = { funny: "Funny", "big-play": "Big play", story: "Story", mark: "Mark" };
+const ACTIONS = { funny: "Funny", "big-play": "Big play", story: "Story", mark: "Mark", "look-back": LOOK_BACK };
 
 // Keep this at "info": "trace" would write the OBS password to the log.
 streamDeck.logger.setLevel("info");
@@ -25,10 +28,11 @@ subscribe("net.client.socket", (message) => {
 	});
 });
 
-const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log);
+const reviewPage = await startServer(join(import.meta.dirname, "..", "app"), log, () => followChat());
 
 /** Opens a finished recording ready to edit. Its video starts loading while the browser does. */
 const review = async (id: string) => {
+	find(id); // So the moments nobody marked are ready soon, also when the page doesn't open.
 	if (!reviewPage || !readSettings().openWhenFinished) return;
 	void prepareFirstClip(id).catch(() => {}); // The page shows the reason if this fails.
 	await streamDeck.system.openUrl(`${reviewPage}/#${id}`);
@@ -42,13 +46,19 @@ class ReviewAction extends SingletonAction {
 }
 
 const recorder = new Recorder(new MarkerStore(), log, review);
+const chat = new Chat((weight) => recorder.chat(weight), log);
+/** Chat only matters while OBS is recording. */
+const followChat = () => chat.follow(recorder.isReady && readSettings().find !== "off" ? readSettings().channel : "");
+
 const markActions = Object.entries(ACTIONS).map(([id, label]) => new MarkAction(`${PLUGIN}.${id}`, label, recorder, log));
 for (const action of markActions) streamDeck.actions.registerAction(action);
 recorder.onReadyChanged = () => {
+	followChat();
 	for (const action of markActions) action.refresh();
 };
 
 streamDeck.actions.registerAction(new ReviewAction());
+streamDeck.actions.registerAction(new UndoAction(`${PLUGIN}.undo`, recorder, log));
 
 streamDeck.settings.onDidReceiveGlobalSettings<ObsSettings>((ev) => void recorder.configure(ev.settings));
 

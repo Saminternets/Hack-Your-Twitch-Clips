@@ -22,6 +22,8 @@ export class Recorder {
 	private settings: ObsSettings = {};
 	private connected = false;
 	private ready = false;
+	/** The recording time OBS gave last, and when that was. */
+	private clock = { ms: 0, at: 0 };
 	private retry: NodeJS.Timeout | undefined;
 	private attempt = 0;
 	private isFirstConnection = true;
@@ -115,6 +117,16 @@ export class Recorder {
 		this.onReadyChanged();
 	}
 
+	/** Takes back the newest mark. */
+	undo(): { label: string; ms: number } | null {
+		return this.store.undo();
+	}
+
+	/** Notes that chat reacted now. The time doesn't have to be exact, so OBS isn't asked. */
+	chat(weight: number): void {
+		if (this.ready) this.store.chat(weight, this.clock.ms + performance.now() - this.clock.at);
+	}
+
 	async mark(label: string): Promise<MarkResult> {
 		const pressedAt = performance.now();
 		if (!this.connected) await withTimeout(this.reconnect(), RECONNECT_MS);
@@ -147,6 +159,7 @@ export class Recorder {
 			ms: Math.round(outputDuration),
 			answeredAt: performance.now(),
 		};
+		this.clock = { ms: status.ms, at: status.answeredAt };
 		this.setReady(outputActive && !outputPaused);
 		if (outputActive && !this.store.isOpen) {
 			const [directory, path] = await Promise.all([

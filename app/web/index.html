@@ -27,7 +27,18 @@
 		<div id="problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
 		<div id="save-problem" class="sc-notice sc-notice-alert" role="alert" hidden></div>
 
-		<main id="list" hidden></main>
+		<main id="list" hidden>
+			<div id="recordings"></div>
+			<form id="add-video">
+				<h2 class="heading"><label for="video-path">Add a video</label></h2>
+				<p class="sc-muted">Any recording or downloaded stream works, also without marks. The clipper looks for the good moments in it.</p>
+				<div>
+					<input class="sc-field" id="video-path" placeholder="D:\Recordings\stream.mkv" spellcheck="false" />
+					<button class="sc-btn">Add video</button>
+				</div>
+				<p id="add-problem" role="alert"></p>
+			</form>
+		</main>
 
 		<main id="review" hidden>
 			<div class="strip-area">
@@ -64,7 +75,10 @@
 							<button class="sc-btn" data-move="start" data-by="-5" aria-label="Start 5 seconds earlier">&minus;5 s</button>
 							<button class="sc-btn" data-move="start" data-by="5" aria-label="Start 5 seconds later">+5 s</button>
 						</div>
-						<span class="sc-muted" id="length"></span>
+						<div>
+							<span class="sc-muted" id="length"></span>
+							<button class="sc-btn" id="tighten">Tighten <kbd>T</kbd></button>
+						</div>
 						<div>
 							<button class="sc-btn" data-move="end" data-by="-5" aria-label="End 5 seconds earlier">&minus;5 s</button>
 							<button class="sc-btn" data-move="end" data-by="5" aria-label="End 5 seconds later">+5 s</button>
@@ -72,9 +86,19 @@
 						</div>
 					</div>
 					<p class="sc-muted" id="saved-to" role="status"></p>
-					<p class="sc-muted small">Space plays the clip. I and O set the start and end where you are. Up and down change clips. Click the line at the top to look anywhere else.</p>
+					<p class="sc-muted small">Space plays the clip. I and O set the start and end where you are. T cuts close to the best part, and T again goes back. Up and down change clips. Click the line at the top to look anywhere else.</p>
 				</section>
-				<ol id="clips"></ol>
+				<section>
+					<div id="finding" role="status" hidden>
+						<p class="sc-muted" id="finding-text"></p>
+						<div class="sc-progress" id="finding-bar"><i></i></div>
+					</div>
+					<div id="finish" hidden>
+						<button class="sc-btn" id="all-shorts"></button>
+						<button class="sc-btn" id="join"></button>
+					</div>
+					<ol id="clips"></ol>
+				</section>
 			</div>
 		</main>
 
@@ -82,6 +106,16 @@
 			<form method="dialog">
 				<h2 class="heading">Settings</h2>
 				<label>Save clips in this folder <input class="sc-field" id="folder" spellcheck="false" /></label>
+				<label>Moments to find by itself
+					<select class="sc-field" id="find">
+						<option value="off">None, only what I mark</option>
+						<option value="few">Few, about 2 an hour</option>
+						<option value="some">Some, about 5 an hour</option>
+						<option value="many">Many, about 12 an hour</option>
+					</select>
+				</label>
+				<label>Your Twitch channel <input class="sc-field" id="channel" spellcheck="false" aria-describedby="channel-help" /></label>
+				<p class="sc-muted small" id="channel-help">Optional. While you record, the clipper notes when chat reacts. It doesn't sign in, and doesn't keep what anyone wrote.</p>
 				<label class="sc-check"><input type="checkbox" id="open-when-finished" /> Open this page when a recording ends</label>
 				<p id="settings-problem" role="alert"></p>
 				<div class="buttons">
@@ -89,6 +123,17 @@
 					<button class="sc-btn sc-btn-main" id="save-settings" type="submit">Save settings</button>
 				</div>
 			</form>
+		</dialog>
+		<dialog id="batch" class="sc-app" aria-labelledby="batch-heading">
+			<h2 class="heading" id="batch-heading"></h2>
+			<p id="batch-text" role="status"></p>
+			<div class="sc-progress" id="batch-bar"><i></i></div>
+			<ul id="batch-problems"></ul>
+			<textarea class="sc-field" id="chapters" rows="6" readonly hidden aria-label="Chapters for YouTube"></textarea>
+			<div class="buttons">
+				<button class="sc-btn" id="copy-chapters" hidden>Copy chapters</button>
+				<button class="sc-btn sc-btn-main" id="batch-close"></button>
+			</div>
 		</dialog>
 		<script type="module" src="page.js"></script>
 	</body>

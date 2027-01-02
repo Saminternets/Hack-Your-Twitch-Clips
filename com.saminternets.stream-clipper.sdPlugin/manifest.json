@@ -1,7 +1,7 @@
 {
 	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
 	"Name": "Stream Clipper",
-	"Version": "0.6.0.0",
+	"Version": "0.7.0.0",
 	"Author": "Saminternets",
 	"Actions": [
 		{
@@ -107,6 +107,50 @@
 				}
 			],
 			"DisableAutomaticStates": true
+		},
+		{
+			"Name": "Look back",
+			"UUID": "com.saminternets.stream-clipper.look-back",
+			"Icon": "imgs/actions/look-back-icon",
+			"Tooltip": "Marks something good that happened in the last two and a half minutes.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Name": "Ready",
+					"Image": "imgs/actions/look-back",
+					"Title": "Look back",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#FFFFFF"
+				},
+				{
+					"Name": "After a press",
+					"Image": "imgs/actions/look-back-saved",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#000000"
+				}
+			],
+			"DisableAutomaticStates": true
+		},
+		{
+			"Name": "Undo",
+			"UUID": "com.saminternets.stream-clipper.undo",
+			"Icon": "imgs/actions/undo-icon",
+			"Tooltip": "Takes back the last moment you marked.",
+			"PropertyInspectorPath": "ui/mark.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/undo",
+					"Title": "Undo",
+					"TitleAlignment": "bottom",
+					"TitleColor": "#FFFFFF"
+				}
+			]
 		},
 		{
 			"Name": "Review clips",

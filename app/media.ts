@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Stats, sta
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
+export const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const CACHE = join(tmpdir(), "hack-your-twitch-clips");
 const CACHE_MS = 7 * 86_400_000;
 const CACHE_BYTES = 5e9;
@@ -12,7 +12,7 @@ const CACHE_BYTES = 5e9;
 const IN_USE_MS = 10 * 60_000;
 const MAX_JOBS = 2;
 /** A file changed this recently may still be recording, and reading all of it would slow the stream. */
-const RECORDING_MS = 30_000;
+export const RECORDING_MS = 30_000;
 export const SHORT_WIDTH = 1080;
 const PEAKS_PER_SECOND = 10;
 const SAMPLE_RATE = 8000;
@@ -140,10 +140,52 @@ export async function saveClip(source: string, start: number, end: number, folde
 	]);
 }
 
-/** Runs ffmpeg into a file that gets its real name only once it is complete. Never replaces a file. */
+/** Joins stretches of recordings into one video, with everything sounding at once as on the first audio track. */
+export async function joinClips(clips: { source: string; start: number; end: number }[], folder: string, name: string): Promise<string> {
+	const scratch = join(CACHE, randomUUID());
+	try {
+		mkdirSync(scratch, { recursive: true });
+		const { width, height, rate } = await pictureOf(clips[0]!.source);
+		// One at a time, so a long video doesn't need every recording open at once.
+		for (const [i, { source, start, end }] of clips.entries()) {
+			const seconds = end - start;
+			const { tracks } = await inspect(source);
+			const { code, stderr } = await ffmpeg([
+				"-v", "error", "-y", "-ss", String(start), "-t", String(seconds), "-i", source,
+				...(tracks ? [] : ["-f", "lavfi", "-t", String(seconds), "-i", "anullsrc=r=48000:cl=stereo"]),
+				"-map", "0:v:0", "-map", tracks ? "0:a:0" : "1:a:0",
+				"-vf", `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:-1:-1,setsar=1,fps=${rate},format=yuv420p`,
+				// Short fades, so the sound doesn't click where clips meet.
+				"-af", `aresample=48000:async=1:first_pts=0,apad,atrim=end=${seconds},afade=d=0.05,afade=t=out:st=${Math.max(0, seconds - 0.05)}:d=0.05`,
+				"-t", String(seconds), "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "pcm_s16le", "-ac", "2", join(scratch, `${i}.mkv`),
+			], true);
+			if (code !== 0) throw new Error(`ffmpeg could not cut clip ${i + 1}. ${stderr.trim().split("\n").at(-1) ?? ""}`);
+		}
+		const list = join(scratch, "clips.txt");
+		writeFileSync(list, clips.map((_, i) => `file ${i}.mkv\n`).join(""));
+		return await writeFile(folder, name, ["-f", "concat", "-i", list, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
+}
+
+async function pictureOf(source: string): Promise<{ width: number; height: number; rate: string }> {
+	const { stderr } = await ffmpeg(["-i", source], true);
+	const video = /Video: .*/.exec(stderr)?.[0] ?? "";
+	const size = /, (\d{2,5})x(\d{2,5})/.exec(video);
+	if (!size) throw new Error("There is no video in this recording.");
+	const even = (pixels: string) => Math.floor(Number(pixels) / 2) * 2;
+	return { width: even(size[1]!), height: even(size[2]!), rate: /([\d.]+) fps/.exec(video)?.[1] ?? "30" };
+}
+
 async function writeClip(source: string, start: number, folder: string, name: string, args: string[]): Promise<string> {
 	const { length } = await inspect(source);
 	if (length !== null && start >= length) throw new RangeError("That is past the end of the video.");
+	return writeFile(folder, name, args);
+}
+
+/** Runs ffmpeg into a file that gets its real name only once it is complete. Never replaces a file. */
+async function writeFile(folder: string, name: string, args: string[]): Promise<string> {
 	mkdirSync(folder, { recursive: true });
 	const partial = join(folder, `${name}.${randomUUID().slice(0, 8)}.partial.mp4`);
 	try {

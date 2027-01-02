@@ -1,0 +1,4 @@
+yamnet.bin holds the weights of YAMNet by Google (https://github.com/tensorflow/models/tree/master/research/audioset/yamnet),
+changed by tools/make-hearing-model.py: batch normalization folded in, stored as 8-bit numbers, and only 16 of the 521 sounds kept.
+The installer also contains TensorFlow.js by Google (https://github.com/tensorflow/tfjs).
+Both are under the Apache License 2.0, in the file LICENSE beside this one.
